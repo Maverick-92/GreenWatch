@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './lib/supabaseClient';
 import { getPendingTotalCount, syncAllPending } from './lib/offlineSync';
 import Auth from './pages/Auth';
 import Capture from './pages/Capture';
 import DroneAudit from './pages/DroneAudit';
+import PublicHome from './pages/PublicHome';
 import Survival from './pages/Survival';
 
-type TabKey = 'drone' | 'capture' | 'survival' | 'map' | 'admin';
+type TabKey = 'home' | 'capture' | 'survival' | 'drone' | 'map' | 'cutting' | 'admin';
+type AppRole = 'public' | 'volunteer' | 'ngo_admin';
 
 interface UserProfile {
   name: string;
@@ -16,14 +18,30 @@ interface UserProfile {
 }
 
 const TAB_META: Record<TabKey, { label: string; title: string }> = {
-  drone: { label: 'Drone Audit', title: 'UAV Aerial Canopy Audit' },
+  home: { label: 'Overview', title: 'Welcome to GreenWatch' },
   capture: { label: 'Log Sapling', title: 'Log New Sapling' },
   survival: { label: 'Survival', title: 'Survival Follow-Ups' },
-  map: { label: 'Map', title: 'Interactive Map & NDVI' },
-  admin: { label: 'Admin', title: 'Admin & Cutting Alerts' },
+  drone: { label: 'Drone Audit', title: 'UAV Aerial Canopy Audit' },
+  map: { label: 'Map', title: 'Interactive Greenery Map' },
+  cutting: { label: 'Report Cutting', title: 'Identity-Protected Cutting Alert' },
+  admin: { label: 'Admin', title: 'Admin Verification & Exports' },
+};
+
+const ROLE_TABS: Record<AppRole, TabKey[]> = {
+  public: ['home', 'map', 'cutting'],
+  volunteer: ['capture', 'survival', 'drone', 'map', 'cutting'],
+  ngo_admin: ['admin', 'drone', 'map', 'capture', 'survival'],
 };
 
 function NavIcon({ tab }: { tab: TabKey }) {
+  if (tab === 'home') {
+    return (
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <path d="M3 10.5L12 3l9 7.5" />
+        <path d="M5 9.5V20h14V9.5" />
+      </svg>
+    );
+  }
   if (tab === 'drone') {
     return (
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -60,6 +78,15 @@ function NavIcon({ tab }: { tab: TabKey }) {
       </svg>
     );
   }
+  if (tab === 'cutting') {
+    return (
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />
+        <line x1="12" y1="9" x2="12" y2="13" />
+        <line x1="12" y1="17" x2="12.01" y2="17" />
+      </svg>
+    );
+  }
   return (
     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
       <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
@@ -69,13 +96,29 @@ function NavIcon({ tab }: { tab: TabKey }) {
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
-  const [showAuth, setShowAuth] = useState(false);
   const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [tab, setTab] = useState<TabKey>('drone');
+  const [authModal, setAuthModal] = useState<{ mode: 'login' | 'signup'; role: 'volunteer' | 'ngo_admin' } | null>(
+    null
+  );
+  const [tab, setTab] = useState<TabKey>('home');
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [pendingCount, setPendingCount] = useState(0);
   const [syncing, setSyncing] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
+
+  const appRole: AppRole = useMemo(() => {
+    if (!session) return 'public';
+    if (profile?.role === 'ngo_admin') return 'ngo_admin';
+    return 'volunteer';
+  }, [session, profile]);
+
+  const allowedTabs = ROLE_TABS[appRole];
+
+  useEffect(() => {
+    if (!allowedTabs.includes(tab)) {
+      setTab(allowedTabs[0]);
+    }
+  }, [allowedTabs, tab]);
 
   const refreshPending = useCallback(async () => {
     const count = await getPendingTotalCount();
@@ -106,7 +149,7 @@ export default function App() {
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
     const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       setSession(nextSession);
-      if (nextSession) setShowAuth(false);
+      if (nextSession) setAuthModal(null);
     });
     return () => listener.subscription.unsubscribe();
   }, []);
@@ -142,21 +185,21 @@ export default function App() {
     };
   }, [session, runSync]);
 
-  if (showAuth && !session) {
+  if (authModal && !session) {
     return (
       <Auth
+        initialMode={authModal.mode}
+        initialRole={authModal.role}
         onAuthSuccess={() => {
           supabase.auth.getSession().then(({ data }) => {
             setSession(data.session);
-            setShowAuth(false);
+            setAuthModal(null);
           });
         }}
-        onCancel={() => setShowAuth(false)}
+        onCancel={() => setAuthModal(null)}
       />
     );
   }
-
-  const tabs: TabKey[] = ['drone', 'capture', 'survival', 'map', 'admin'];
 
   return (
     <div className="gw-layout">
@@ -172,12 +215,14 @@ export default function App() {
             </div>
             <div>
               <div className="gw-logo-title">GreenWatch</div>
-              <div className="gw-logo-tag">Ground · UAV · Satellite</div>
+              <div className="gw-logo-tag">
+                {appRole === 'public' ? 'Public Citizen Portal' : 'Field Verification Portal'}
+              </div>
             </div>
           </div>
 
           <nav className="gw-nav">
-            {tabs.map((key) => (
+            {allowedTabs.map((key) => (
               <button
                 key={key}
                 type="button"
@@ -197,7 +242,7 @@ export default function App() {
               <div>
                 <div className="gw-user-name">{profile?.name || session.user.email}</div>
                 <div className="gw-user-role">
-                  {profile?.role || 'volunteer'}
+                  {appRole === 'ngo_admin' ? 'NGO / FACULTY ADMIN' : 'VOLUNTEER'}
                   {profile?.org_or_usn ? ` · ${profile.org_or_usn}` : ''}
                 </div>
               </div>
@@ -211,13 +256,20 @@ export default function App() {
             </>
           ) : (
             <>
-              <div className="gw-user-role">PUBLIC / GUEST MODE</div>
+              <div className="gw-user-role">PUBLIC FREE EDITION</div>
               <button
                 type="button"
                 className="gw-btn primary full"
-                onClick={() => setShowAuth(true)}
+                onClick={() => setAuthModal({ mode: 'signup', role: 'volunteer' })}
               >
-                Volunteer / Admin Sign In
+                Join as Volunteer
+              </button>
+              <button
+                type="button"
+                className="gw-btn ghost-dark full"
+                onClick={() => setAuthModal({ mode: 'login', role: 'volunteer' })}
+              >
+                Sign In
               </button>
             </>
           )}
@@ -246,7 +298,11 @@ export default function App() {
             )}
 
             {!session && (
-              <button type="button" className="gw-btn sm secondary" onClick={() => setShowAuth(true)}>
+              <button
+                type="button"
+                className="gw-btn sm primary"
+                onClick={() => setAuthModal({ mode: 'login', role: 'volunteer' })}
+              >
                 Sign In
               </button>
             )}
@@ -260,55 +316,50 @@ export default function App() {
             </div>
           )}
 
-          {tab === 'drone' && <DroneAudit />}
+          {tab === 'home' && appRole === 'public' && (
+            <PublicHome
+              onOpenAuth={(mode, role) => setAuthModal({ mode, role })}
+              onNavigate={(target) => setTab(target)}
+            />
+          )}
 
-          {tab === 'capture' &&
-            (session ? (
-              <Capture userId={session.user.id} onQueueChange={refreshPending} />
-            ) : (
-              <div className="gw-card">
-                <h2 className="gw-card-title">Volunteer Sign-In Required for Database Writes</h2>
-                <p className="gw-card-sub" style={{ marginTop: 6, marginBottom: 14 }}>
-                  Sign in with your volunteer account so your saplings are linked to your USN / drive roster under PostGIS Row Level Security.
-                </p>
-                <button type="button" className="gw-btn primary" onClick={() => setShowAuth(true)}>
-                  Sign In / Register
-                </button>
-              </div>
-            ))}
+          {tab === 'capture' && session && (
+            <Capture userId={session.user.id} onQueueChange={refreshPending} />
+          )}
 
-          {tab === 'survival' &&
-            (session ? (
-              <Survival userId={session.user.id} onQueueChange={refreshPending} />
-            ) : (
-              <div className="gw-card">
-                <h2 className="gw-card-title">Volunteer Sign-In Required for Survival Follow-Ups</h2>
-                <p className="gw-card-sub" style={{ marginTop: 6, marginBottom: 14 }}>
-                  Sign in to inspect planted saplings and submit verified Alive/Dead survival check-ins.
-                </p>
-                <button type="button" className="gw-btn primary" onClick={() => setShowAuth(true)}>
-                  Sign In / Register
-                </button>
-              </div>
-            ))}
+          {tab === 'survival' && session && (
+            <Survival userId={session.user.id} onQueueChange={refreshPending} />
+          )}
+
+          {tab === 'drone' && appRole !== 'public' && <DroneAudit />}
 
           {tab === 'map' && (
             <div className="gw-card">
-              <h2 className="gw-card-title">Interactive Map & Satellite NDVI (Track B Slot)</h2>
+              <h2 className="gw-card-title">Interactive Greenery Map (Track B Slot)</h2>
               <p className="gw-card-sub" style={{ marginTop: 6 }}>
-                Ready to mount <code>MapView.tsx</code> from <code>feat/satellite-map</code> using{' '}
-                <code>trees_with_coords</code>, MarkerCluster Spiderfy (~5 m pins), and{' '}
+                Teammate mounts <code>MapView.tsx</code> here using <code>trees_with_coords</code>,{' '}
+                <code>public_cutting_reports</code>, <code>getPendingSaplings()</code>, MarkerCluster Spiderfy (~5 m pins), and{' '}
                 <code>/greenery-tiles</code>.
               </p>
             </div>
           )}
 
-          {tab === 'admin' && (
+          {tab === 'cutting' && (
             <div className="gw-card">
-              <h2 className="gw-card-title">Admin Review & Cutting Alerts (Track B Slot)</h2>
+              <h2 className="gw-card-title">Public Illegal Tree-Cutting Alert (Track B Slot)</h2>
               <p className="gw-card-sub" style={{ marginTop: 6 }}>
-                Ready to mount <code>AdminDashboard.tsx</code>, <code>CuttingAlert.tsx</code>, and{' '}
-                <code>exports.ts</code> (PDF/CSV reports).
+                Free, no-login form. Teammate mounts <code>CuttingAlert.tsx</code> here (uploads to{' '}
+                <code>sapling-photos</code> and inserts into <code>cutting_reports</code> without exposing reporter identity).
+              </p>
+            </div>
+          )}
+
+          {tab === 'admin' && appRole === 'ngo_admin' && (
+            <div className="gw-card">
+              <h2 className="gw-card-title">Admin Verification & Exports (Track B Slot)</h2>
+              <p className="gw-card-sub" style={{ marginTop: 6 }}>
+                Locked strictly to <code>ngo_admin</code>. Teammate mounts <code>AdminDashboard.tsx</code> and{' '}
+                <code>exports.ts</code> here (summary stats, duplicate review, Approve toggle, and PDF/CSV export).
               </p>
             </div>
           )}
@@ -316,7 +367,7 @@ export default function App() {
       </div>
 
       <nav className="gw-mobile-nav">
-        {tabs.map((key) => (
+        {allowedTabs.map((key) => (
           <button
             key={key}
             type="button"

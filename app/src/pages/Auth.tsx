@@ -2,16 +2,23 @@ import { type FormEvent, useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
 
 interface AuthProps {
+  initialMode?: 'login' | 'signup';
+  initialRole?: 'volunteer' | 'ngo_admin';
   onAuthSuccess: () => void;
   onCancel?: () => void;
 }
 
-export default function Auth({ onAuthSuccess, onCancel }: AuthProps) {
-  const [mode, setMode] = useState<'login' | 'signup'>('login');
+export default function Auth({
+  initialMode = 'login',
+  initialRole = 'volunteer',
+  onAuthSuccess,
+  onCancel,
+}: AuthProps) {
+  const [mode, setMode] = useState<'login' | 'signup'>(initialMode);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [role, setRole] = useState<'volunteer' | 'ngo_admin'>('volunteer');
+  const [role, setRole] = useState<'volunteer' | 'ngo_admin'>(initialRole);
   const [orgOrUsn, setOrgOrUsn] = useState('');
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<{ type: 'ok' | 'danger' | 'info'; text: string } | null>(null);
@@ -41,7 +48,7 @@ export default function Auth({ onAuthSuccess, onCancel }: AuthProps) {
         } else {
           setMessage({
             type: 'ok',
-            text: 'Account created. Open the confirmation link in your email, then sign in.',
+            text: 'Account created. Click the confirmation link in your email, then sign in.',
           });
           setMode('login');
         }
@@ -74,7 +81,7 @@ export default function Auth({ onAuthSuccess, onCancel }: AuthProps) {
             </div>
             <div>
               <div style={{ fontFamily: 'var(--display)', fontWeight: 800, fontSize: 18 }}>GreenWatch</div>
-              <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>Volunteer & Admin Sign-In</div>
+              <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>Volunteer & Coordinator Access</div>
             </div>
           </div>
 
@@ -122,7 +129,7 @@ export default function Auth({ onAuthSuccess, onCancel }: AuthProps) {
                   value={role}
                   onChange={(e) => setRole(e.target.value as 'volunteer' | 'ngo_admin')}
                 >
-                  <option value="volunteer">Volunteer / Student</option>
+                  <option value="volunteer">Volunteer / Student (NSS / AICTE)</option>
                   <option value="ngo_admin">NGO / Faculty Admin</option>
                 </select>
               </div>
@@ -132,7 +139,7 @@ export default function Auth({ onAuthSuccess, onCancel }: AuthProps) {
                   className="gw-input"
                   value={orgOrUsn}
                   onChange={(e) => setOrgOrUsn(e.target.value)}
-                  placeholder="e.g. 1RN25CI136"
+                  placeholder="e.g. 1RN25CI136 or RNSIT NSS"
                 />
               </div>
             </>

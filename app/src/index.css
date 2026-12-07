@@ -493,8 +493,8 @@ button, input, select { font-family: inherit; }
   .gw-header { padding: 12px 16px; }
   .gw-main { padding: 16px 16px 86px; }
   .gw-mobile-nav {
-    display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    display: flex;
+    justify-content: space-around;
     position: fixed;
     left: 0;
     right: 0;
@@ -546,4 +546,147 @@ button, input, select { font-family: inherit; }
   height: 11px;
   border-radius: 3px;
   display: inline-block;
+}
+/* Public Slideshow & Role Onboarding */
+.gw-mob-btn { flex: 1; }
+
+.gw-hero-deck {
+  background: linear-gradient(135deg, #10241a 0%, #173828 60%, #1c4732 100%);
+  color: #f1f6f3;
+  border-radius: var(--radius-lg);
+  padding: 28px;
+  border: 1px solid #214935;
+  margin-bottom: 18px;
+}
+
+.gw-hero-inner {
+  display: grid;
+  grid-template-columns: 1.35fr 0.85fr;
+  gap: 24px;
+  align-items: center;
+}
+
+.gw-hero-eyebrow {
+  font-family: var(--mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #8ee0b0;
+  margin-bottom: 10px;
+}
+
+.gw-hero-title {
+  font-family: var(--display);
+  font-size: 25px;
+  font-weight: 800;
+  line-height: 1.18;
+  letter-spacing: -0.025em;
+  margin: 0 0 10px;
+  color: #ffffff;
+}
+
+.gw-hero-body {
+  font-size: 14px;
+  line-height: 1.6;
+  color: #c8dbd0;
+  margin: 0 0 20px;
+  max-width: 540px;
+}
+
+.gw-hero-visual {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: var(--radius-md);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gw-hero-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #dcebe2;
+}
+
+.gw-slide-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.gw-dots {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.gw-slide-dot {
+  width: 24px;
+  height: 5px;
+  border-radius: 999px;
+  border: none;
+  background: rgba(255, 255, 255, 0.24);
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.16s ease, width 0.16s ease;
+}
+
+.gw-slide-dot.active {
+  width: 40px;
+  background: #6ee7a8;
+}
+
+.gw-stat-strip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.gw-role-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+}
+
+.gw-role-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.gw-role-card h3 {
+  font-family: var(--display);
+  font-size: 15.5px;
+  margin: 8px 0 6px;
+}
+
+.gw-role-card p {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+  margin: 0;
+}
+
+@media (max-width: 860px) {
+  .gw-hero-deck { padding: 20px; }
+  .gw-hero-inner { grid-template-columns: 1fr; }
+  .gw-hero-title { font-size: 21px; }
+  .gw-stat-strip { grid-template-columns: 1fr; }
+  .gw-role-grid { grid-template-columns: 1fr; }
 }
