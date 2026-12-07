@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
 import {
   type TreeRecord,
@@ -21,6 +21,7 @@ export default function Survival({ userId, onQueueChange }: SurvivalProps) {
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'info' | 'ok' | 'warn' | 'danger'; text: string } | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
 
   async function loadTrees() {
     try {
@@ -56,10 +57,10 @@ export default function Survival({ userId, onQueueChange }: SurvivalProps) {
     );
   }, [trees, search]);
 
-  async function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!selectedTree || !file) {
-      setFeedback({ type: 'warn', text: 'Select a sapling and take a follow-up photo first.' });
+      setFeedback({ type: 'warn', text: 'Select a sapling and attach a current photo first.' });
       return;
     }
 
@@ -76,14 +77,14 @@ export default function Survival({ userId, onQueueChange }: SurvivalProps) {
         onQueueChange();
         setFeedback({
           type: 'warn',
-          text: `Offline: survival check for #${selectedTree.id} (${statusChoice}) queued for auto-sync.`,
+          text: `Offline: follow-up for #${selectedTree.id} (${statusChoice}) queued for auto-sync.`,
         });
         setFile(null);
         setSelectedTree(null);
         return;
       }
 
-      setFeedback({ type: 'info', text: 'Screening follow-up photo for blur & recycled uploads...' });
+      setFeedback({ type: 'info', text: 'Checking follow-up photo against Day-1 hash and blur threshold...' });
       const res = await submitSurvivalOnline({
         userId,
         treeId: selectedTree.id,
@@ -100,6 +101,7 @@ export default function Survival({ userId, onQueueChange }: SurvivalProps) {
       setFeedback({ type: res.cv?.is_duplicate ? 'warn' : 'ok', text: res.message });
       setFile(null);
       setSelectedTree(null);
+      if (fileRef.current) fileRef.current.value = '';
       await loadTrees();
     } catch (err) {
       await queueOfflineSurvival({
@@ -112,7 +114,7 @@ export default function Survival({ userId, onQueueChange }: SurvivalProps) {
       onQueueChange();
       setFeedback({
         type: 'warn',
-        text: `API unreachable (${(err as Error).message}). Queued offline for automatic retry.`,
+        text: `API unreachable (${(err as Error).message}). Queued offline for retry.`,
       });
     } finally {
       setBusy(false);
@@ -122,117 +124,141 @@ export default function Survival({ userId, onQueueChange }: SurvivalProps) {
   return (
     <div>
       {selectedTree && (
-        <div className="gw-card" style={{ borderColor: '#166534' }}>
-          <h3>
-            Survival Follow-Up — #{selectedTree.id} {selectedTree.species}
-          </h3>
+        <div className="gw-card" style={{ marginBottom: 18, borderColor: 'var(--accent)' }}>
+          <div className="gw-card-head">
+            <div>
+              <h3 className="gw-card-title">
+                Survival Check-In · #{selectedTree.id} {selectedTree.species}
+              </h3>
+              <p className="gw-card-sub">
+                Follow-up photo is hashed against the original planting record to block recycled photos.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="gw-btn sm secondary"
+              onClick={() => {
+                setSelectedTree(null);
+                setFile(null);
+              }}
+            >
+              Close
+            </button>
+          </div>
+
           <form onSubmit={handleSubmit}>
             <div className="gw-field">
-              <label>Current Health Status</label>
-              <div style={{ display: 'flex', gap: 8 }}>
+              <label className="gw-label">Current Condition</label>
+              <div className="gw-segmented" style={{ marginBottom: 0 }}>
                 <button
                   type="button"
-                  className={`gw-btn small ${statusChoice === 'Alive' ? '' : 'secondary'}`}
-                  style={{ flex: 1 }}
+                  className={`gw-seg-btn ${statusChoice === 'Alive' ? 'active' : ''}`}
                   onClick={() => setStatusChoice('Alive')}
                 >
-                  Alive
+                  Alive / Growing
                 </button>
                 <button
                   type="button"
-                  className={`gw-btn small ${statusChoice === 'Dead' ? 'danger' : 'secondary'}`}
-                  style={{ flex: 1 }}
+                  className={`gw-seg-btn ${statusChoice === 'Dead' ? 'active' : ''}`}
                   onClick={() => setStatusChoice('Dead')}
                 >
-                  Dead
+                  Dead / Missing
                 </button>
               </div>
             </div>
 
             <div className="gw-field">
-              <label>Follow-Up Photo (checked against Day-1 photo to prevent reuse)</label>
+              <label className="gw-label">Current Photo</label>
               <input
-                className="gw-input"
+                ref={fileRef}
                 type="file"
                 accept="image/*"
+                style={{ display: 'none' }}
                 onChange={(e) => setFile(e.target.files?.[0] || null)}
               />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <button
+                  type="button"
+                  className="gw-btn sm secondary"
+                  onClick={() => fileRef.current?.click()}
+                >
+                  {file ? 'Change Photo' : 'Attach Follow-Up Photo'}
+                </button>
+                <span style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+                  {file ? file.name : 'No photo selected'}
+                </span>
+              </div>
             </div>
 
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button className="gw-btn" style={{ flex: 1 }} type="submit" disabled={busy}>
-                {busy ? 'Submitting...' : `Save as ${statusChoice}`}
-              </button>
-              <button
-                type="button"
-                className="gw-btn secondary"
-                onClick={() => {
-                  setSelectedTree(null);
-                  setFile(null);
-                }}
-              >
-                Cancel
-              </button>
-            </div>
+            <button className="gw-btn primary" type="submit" disabled={busy || !file}>
+              {busy ? 'Verifying...' : `Record as ${statusChoice}`}
+            </button>
           </form>
         </div>
       )}
 
       {feedback && (
-        <div className={`gw-alert ${feedback.type}`} style={{ marginBottom: 12 }}>
+        <div className={`gw-alert ${feedback.type}`} style={{ marginTop: 0, marginBottom: 16 }}>
           {feedback.text}
         </div>
       )}
 
       <div className="gw-card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-          <h2 style={{ margin: 0 }}>Planted Saplings ({filtered.length})</h2>
-          <button type="button" className="gw-btn small secondary" onClick={loadTrees}>
+        <div className="gw-card-head">
+          <div>
+            <h2 className="gw-card-title">Planted Registry ({filtered.length})</h2>
+            <p className="gw-card-sub">Select any sapling to log a repeat survival inspection.</p>
+          </div>
+          <button type="button" className="gw-btn sm secondary" onClick={loadTrees}>
             Refresh
           </button>
         </div>
 
         <input
           className="gw-input"
-          style={{ marginBottom: 12 }}
+          style={{ marginBottom: 14 }}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search by species, sapling #, or volunteer..."
+          placeholder="Filter by species, sapling ID, or volunteer..."
         />
 
-        {filtered.length === 0 && (
-          <p style={{ fontSize: 13, color: '#526559' }}>No saplings recorded yet. Log one in the first tab!</p>
-        )}
-
-        {filtered.map((tree) => (
-          <div key={tree.id} className="gw-tree-item">
-            <img src={tree.photo_url} alt={tree.species} className="gw-tree-thumb" />
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                <b>
-                  #{tree.id} {tree.species}
-                </b>
-                <span className={`gw-pill ${tree.status === 'Alive' ? 'ok' : 'danger'}`}>{tree.status}</span>
-                {tree.duplicate_flag && <span className="gw-pill warn">Duplicate Flag</span>}
-                {tree.out_of_drive_zone && <span className="gw-pill warn">Out of Zone</span>}
+        {filtered.length === 0 ? (
+          <p style={{ fontSize: 13, color: 'var(--ink-tertiary)', margin: 0 }}>
+            No saplings logged yet. Submit your first capture in Log Sapling.
+          </p>
+        ) : (
+          filtered.map((tree) => (
+            <div key={tree.id} className="gw-tree-row">
+              <img src={tree.photo_url} alt={tree.species} className="gw-tree-thumb" />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <span style={{ fontWeight: 700, fontSize: 14 }}>
+                    #{tree.id} {tree.species}
+                  </span>
+                  <span className={`gw-badge ${tree.status === 'Alive' ? 'ok' : 'danger'}`}>
+                    {tree.status}
+                  </span>
+                  {tree.duplicate_flag && <span className="gw-badge warn">Duplicate Flag</span>}
+                  {tree.out_of_drive_zone && <span className="gw-badge warn">Outside Geofence</span>}
+                </div>
+                <div className="gw-mono" style={{ fontSize: 11.5, color: 'var(--ink-tertiary)', marginTop: 4 }}>
+                  {tree.lat.toFixed(5)}, {tree.lng.toFixed(5)} · {tree.planted_date}
+                </div>
               </div>
-              <div style={{ fontSize: 12, color: '#526559', marginTop: 3 }}>
-                {tree.lat.toFixed(5)}, {tree.lng.toFixed(5)} • {tree.planted_date}
-              </div>
+              <button
+                type="button"
+                className="gw-btn sm secondary"
+                onClick={() => {
+                  setSelectedTree(tree);
+                  setStatusChoice(tree.status);
+                  setFeedback(null);
+                }}
+              >
+                Check-In
+              </button>
             </div>
-            <button
-              type="button"
-              className="gw-btn small"
-              onClick={() => {
-                setSelectedTree(tree);
-                setStatusChoice(tree.status);
-                setFeedback(null);
-              }}
-            >
-              Check-In
-            </button>
-          </div>
-        ))}
+          ))
+        )}
       </div>
     </div>
   );

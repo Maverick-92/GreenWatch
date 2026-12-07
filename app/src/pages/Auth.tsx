@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { type FormEvent, useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
 
 interface AuthProps {
@@ -15,7 +15,7 @@ export default function Auth({ onAuthSuccess }: AuthProps) {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<{ type: 'ok' | 'danger' | 'info'; text: string } | null>(null);
 
-  async function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setLoading(true);
     setMessage(null);
@@ -40,7 +40,7 @@ export default function Auth({ onAuthSuccess }: AuthProps) {
         } else {
           setMessage({
             type: 'ok',
-            text: 'Account created! Click the confirmation link sent to your email, then Sign In.',
+            text: 'Account created. Open the confirmation link in your email, then sign in.',
           });
           setMode('login');
         }
@@ -60,31 +60,38 @@ export default function Auth({ onAuthSuccess }: AuthProps) {
   }
 
   return (
-    <div className="gw-shell" style={{ justifyContent: 'center', padding: 16 }}>
-      <div className="gw-card" style={{ maxWidth: 420, width: '100%', margin: '0 auto' }}>
-        <div style={{ marginBottom: 14 }}>
-          <div style={{ fontSize: 22, fontWeight: 800, color: '#14532d' }}>GreenWatch</div>
-          <div style={{ fontSize: 13, color: '#526559' }}>
-            Verified Sapling Tracking & Urban Green Cover Monitor
+    <div className="gw-auth-wrap">
+      <div className="gw-auth-card">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 20 }}>
+          <div className="gw-logo-mark">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+              <path d="M12 22v-9" />
+              <path d="M12 13C7 13 4 9.5 4 5c4.5 0 8 3 8 8Z" />
+              <path d="M12 13c5 0 8-3.5 8-8-4.5 0-8 3-8 8Z" />
+            </svg>
+          </div>
+          <div>
+            <div style={{ fontFamily: 'var(--display)', fontWeight: 800, fontSize: 18 }}>GreenWatch</div>
+            <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+              Community Plantation & Verification Field Portal
+            </div>
           </div>
         </div>
 
-        <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+        <div className="gw-segmented">
           <button
             type="button"
-            className={`gw-btn small ${mode === 'login' ? '' : 'secondary'}`}
-            style={{ flex: 1 }}
+            className={`gw-seg-btn ${mode === 'login' ? 'active' : ''}`}
             onClick={() => setMode('login')}
           >
             Sign In
           </button>
           <button
             type="button"
-            className={`gw-btn small ${mode === 'signup' ? '' : 'secondary'}`}
-            style={{ flex: 1 }}
+            className={`gw-seg-btn ${mode === 'signup' ? 'active' : ''}`}
             onClick={() => setMode('signup')}
           >
-            Register
+            Create Account
           </button>
         </div>
 
@@ -92,40 +99,40 @@ export default function Auth({ onAuthSuccess }: AuthProps) {
           {mode === 'signup' && (
             <>
               <div className="gw-field">
-                <label>Full Name</label>
+                <label className="gw-label">Full Name</label>
                 <input
                   className="gw-input"
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. Thirukumaran T"
+                  placeholder="Enter your name"
                 />
               </div>
               <div className="gw-field">
-                <label>Role</label>
+                <label className="gw-label">Role</label>
                 <select
                   className="gw-select"
                   value={role}
                   onChange={(e) => setRole(e.target.value as 'volunteer' | 'ngo_admin')}
                 >
-                  <option value="volunteer">Volunteer / Student (NSS / AICTE)</option>
+                  <option value="volunteer">Volunteer / Student</option>
                   <option value="ngo_admin">NGO / Faculty Admin</option>
                 </select>
               </div>
               <div className="gw-field">
-                <label>USN or Organization</label>
+                <label className="gw-label">USN or Organization (optional)</label>
                 <input
                   className="gw-input"
                   value={orgOrUsn}
                   onChange={(e) => setOrgOrUsn(e.target.value)}
-                  placeholder="e.g. 1RN24AI001 or RNSIT NSS"
+                  placeholder="e.g. 1RN25CI136 or RNSIT NSS"
                 />
               </div>
             </>
           )}
 
           <div className="gw-field">
-            <label>Email</label>
+            <label className="gw-label">Email</label>
             <input
               className="gw-input"
               type="email"
@@ -137,7 +144,7 @@ export default function Auth({ onAuthSuccess }: AuthProps) {
           </div>
 
           <div className="gw-field">
-            <label>Password</label>
+            <label className="gw-label">Password</label>
             <input
               className="gw-input"
               type="password"
@@ -149,8 +156,8 @@ export default function Auth({ onAuthSuccess }: AuthProps) {
             />
           </div>
 
-          <button className="gw-btn" style={{ width: '100%' }} type="submit" disabled={loading}>
-            {loading ? 'Please wait...' : mode === 'signup' ? 'Create Account' : 'Sign In'}
+          <button className="gw-btn primary full" type="submit" disabled={loading}>
+            {loading ? 'Authenticating...' : mode === 'signup' ? 'Create Account' : 'Sign In'}
           </button>
         </form>
 

@@ -14,6 +14,45 @@ interface UserProfile {
   org_or_usn: string | null;
 }
 
+const TAB_META: Record<TabKey, { label: string; title: string }> = {
+  capture: { label: 'Log Sapling', title: 'Log New Sapling' },
+  survival: { label: 'Survival', title: 'Survival Follow-Ups' },
+  map: { label: 'Map', title: 'Interactive Map & NDVI' },
+  admin: { label: 'Admin', title: 'Admin & Cutting Alerts' },
+};
+
+function NavIcon({ tab }: { tab: TabKey }) {
+  if (tab === 'capture') {
+    return (
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
+        <circle cx="12" cy="13" r="3" />
+      </svg>
+    );
+  }
+  if (tab === 'survival') {
+    return (
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
+      </svg>
+    );
+  }
+  if (tab === 'map') {
+    return (
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21" />
+        <line x1="9" y1="3" x2="9" y2="18" />
+        <line x1="15" y1="6" x2="15" y2="21" />
+      </svg>
+    );
+  }
+  return (
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+    </svg>
+  );
+}
+
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -40,7 +79,7 @@ export default function App() {
         const res = await syncAllPending(uid);
         await refreshPending();
         setSyncNotice(
-          `Sync complete: ${res.synced} synced, ${res.rejected} rejected (blur), ${res.failed} still pending.`
+          `Sync finished: ${res.synced} uploaded, ${res.rejected} rejected (blurry), ${res.failed} still pending.`
         );
       } finally {
         setSyncing(false);
@@ -93,96 +132,135 @@ export default function App() {
   }, [session, runSync]);
 
   if (!authReady) {
-    return <div style={{ padding: 24, fontFamily: 'sans-serif' }}>Loading GreenWatch...</div>;
+    return <div style={{ padding: 28, fontFamily: 'var(--sans)' }}>Loading GreenWatch...</div>;
   }
 
   if (!session) {
     return <Auth onAuthSuccess={() => supabase.auth.getSession().then(({ data }) => setSession(data.session))} />;
   }
 
+  const tabs: TabKey[] = ['capture', 'survival', 'map', 'admin'];
+
   return (
-    <div className="gw-shell">
-      <header className="gw-topbar">
+    <div className="gw-layout">
+      <aside className="gw-sidebar">
         <div>
-          <div className="gw-brand">GreenWatch</div>
-          <div className="gw-sub">
-            {profile ? `${profile.name} (${profile.role})` : session.user.email}
+          <div className="gw-logo-row">
+            <div className="gw-logo-mark">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                <path d="M12 22v-9" />
+                <path d="M12 13C7 13 4 9.5 4 5c4.5 0 8 3 8 8Z" />
+                <path d="M12 13c5 0 8-3.5 8-8-4.5 0-8 3-8 8Z" />
+              </svg>
+            </div>
+            <div>
+              <div className="gw-logo-title">GreenWatch</div>
+              <div className="gw-logo-tag">Field Verification v1</div>
+            </div>
           </div>
+
+          <nav className="gw-nav">
+            {tabs.map((key) => (
+              <button
+                key={key}
+                type="button"
+                className={`gw-nav-btn ${tab === key ? 'active' : ''}`}
+                onClick={() => setTab(key)}
+              >
+                <NavIcon tab={key} />
+                <span>{TAB_META[key].label}</span>
+              </button>
+            ))}
+          </nav>
         </div>
 
-        <div className="gw-status-row">
-          <span className={`gw-pill ${isOnline ? 'online' : 'offline'}`}>
-            {isOnline ? 'Online' : 'Offline'}
-          </span>
-
-          {pendingCount > 0 && (
-            <button
-              type="button"
-              className="gw-pill pending"
-              style={{ border: 'none', cursor: 'pointer' }}
-              disabled={!isOnline || syncing}
-              onClick={() => runSync(session.user.id)}
-            >
-              {syncing ? 'Syncing...' : `Sync ${pendingCount}`}
-            </button>
-          )}
-
+        <div className="gw-user-box">
+          <div>
+            <div className="gw-user-name">{profile?.name || session.user.email}</div>
+            <div className="gw-user-role">
+              {profile?.role || 'volunteer'}
+              {profile?.org_or_usn ? ` · ${profile.org_or_usn}` : ''}
+            </div>
+          </div>
           <button
             type="button"
-            className="gw-btn small secondary"
+            className="gw-btn ghost-dark full"
             onClick={() => supabase.auth.signOut()}
           >
-            Logout
+            Sign Out
           </button>
         </div>
-      </header>
+      </aside>
 
-      <nav className="gw-tabs">
-        <button className={`gw-tab ${tab === 'capture' ? 'active' : ''}`} onClick={() => setTab('capture')}>
-          Log Sapling
-        </button>
-        <button className={`gw-tab ${tab === 'survival' ? 'active' : ''}`} onClick={() => setTab('survival')}>
-          Survival
-        </button>
-        <button className={`gw-tab ${tab === 'map' ? 'active' : ''}`} onClick={() => setTab('map')}>
-          Map
-        </button>
-        <button className={`gw-tab ${tab === 'admin' ? 'active' : ''}`} onClick={() => setTab('admin')}>
-          Admin
-        </button>
+      <div className="gw-content-wrap">
+        <header className="gw-header">
+          <h1 className="gw-header-title">{TAB_META[tab].title}</h1>
+
+          <div className="gw-header-actions">
+            <span className={`gw-badge ${isOnline ? 'online' : 'offline'}`}>
+              <span className="gw-dot" />
+              {isOnline ? 'Online' : 'Offline'}
+            </span>
+
+            {pendingCount > 0 && (
+              <button
+                type="button"
+                className="gw-btn sm primary"
+                disabled={!isOnline || syncing}
+                onClick={() => runSync(session.user.id)}
+              >
+                {syncing ? 'Syncing...' : `Sync ${pendingCount}`}
+              </button>
+            )}
+          </div>
+        </header>
+
+        <main className="gw-main">
+          {syncNotice && (
+            <div className="gw-alert info" style={{ marginTop: 0, marginBottom: 16 }}>
+              {syncNotice}
+            </div>
+          )}
+
+          {tab === 'capture' && <Capture userId={session.user.id} onQueueChange={refreshPending} />}
+          {tab === 'survival' && <Survival userId={session.user.id} onQueueChange={refreshPending} />}
+
+          {tab === 'map' && (
+            <div className="gw-card">
+              <h2 className="gw-card-title">Interactive Map & Satellite NDVI (Track B Slot)</h2>
+              <p className="gw-card-sub" style={{ marginTop: 6 }}>
+                Ready to mount <code>MapView.tsx</code> from <code>feat/satellite-map</code> using{' '}
+                <code>trees_with_coords</code>, MarkerCluster Spiderfy (~5 m pins), and{' '}
+                <code>/greenery-tiles</code>.
+              </p>
+            </div>
+          )}
+
+          {tab === 'admin' && (
+            <div className="gw-card">
+              <h2 className="gw-card-title">Admin Review & Cutting Alerts (Track B Slot)</h2>
+              <p className="gw-card-sub" style={{ marginTop: 6 }}>
+                Ready to mount <code>AdminDashboard.tsx</code>, <code>CuttingAlert.tsx</code>, and{' '}
+                <code>exports.ts</code> (PDF/CSV reports).
+              </p>
+            </div>
+          )}
+        </main>
+      </div>
+
+      <nav className="gw-mobile-nav">
+        {tabs.map((key) => (
+          <button
+            key={key}
+            type="button"
+            className={`gw-mob-btn ${tab === key ? 'active' : ''}`}
+            onClick={() => setTab(key)}
+          >
+            <NavIcon tab={key} />
+            <span>{TAB_META[key].label}</span>
+          </button>
+        ))}
       </nav>
-
-      <main className="gw-main">
-        {syncNotice && (
-          <div className="gw-alert info" style={{ marginTop: 0, marginBottom: 12 }}>
-            {syncNotice}
-          </div>
-        )}
-
-        {tab === 'capture' && <Capture userId={session.user.id} onQueueChange={refreshPending} />}
-        {tab === 'survival' && <Survival userId={session.user.id} onQueueChange={refreshPending} />}
-
-        {tab === 'map' && (
-          <div className="gw-card">
-            <h2>Interactive Map & Satellite Greenery (Track B Slot)</h2>
-            <p style={{ fontSize: 13, color: '#526559' }}>
-              Ready to mount <code>MapView.tsx</code> from <code>feat/satellite-map</code> using{' '}
-              <code>trees_with_coords</code>, IndexedDB pending pins, MarkerCluster Spiderfy, and{' '}
-              <code>/greenery-tiles</code>.
-            </p>
-          </div>
-        )}
-
-        {tab === 'admin' && (
-          <div className="gw-card">
-            <h2>Admin Command Center & Cutting Alerts (Track B Slot)</h2>
-            <p style={{ fontSize: 13, color: '#526559' }}>
-              Ready to mount <code>AdminDashboard.tsx</code>, <code>CuttingAlert.tsx</code>, and{' '}
-              <code>exports.ts</code> (summary stats, duplicate review, PDF/CSV export).
-            </p>
-          </div>
-        )}
-      </main>
     </div>
   );
 }
