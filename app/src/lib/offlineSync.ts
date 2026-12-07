@@ -1,0 +1,433 @@
+import { openDB } from 'idb';
+import { API_BASE_URL, supabase } from './supabaseClient';
+
+export interface DriveRecord {
+  id: number;
+  title: string;
+  lat: number | null;
+  lng: number | null;
+  geofence_radius_m: number;
+  drive_date: string;
+  status: string;
+}
+
+export interface TreeRecord {
+  id: number;
+  client_id: string;
+  drive_id: number | null;
+  drive_title: string | null;
+  planted_by: string | null;
+  volunteer_name: string | null;
+  org_or_usn: string | null;
+  species: string;
+  lat: number;
+  lng: number;
+  location_source: 'exif' | 'live_gps' | 'manual';
+  out_of_drive_zone: boolean;
+  photo_url: string;
+  blur_score: number | null;
+  image_phash: string | null;
+  duplicate_flag: boolean;
+  admin_verified: boolean;
+  planted_date: string;
+  status: 'Alive' | 'Dead';
+  created_at: string;
+}
+
+export interface PendingSapling {
+  client_id: string;
+  drive_id: number | null;
+  drive_lat: number | null;
+  drive_lng: number | null;
+  geofence_radius_m: number;
+  species: string;
+  lat: number;
+  lng: number;
+  location_source: 'exif' | 'live_gps' | 'manual';
+  photo_blob: Blob;
+  photo_name: string;
+  created_at: string;
+}
+
+export interface PendingSurvival {
+  client_id: string;
+  tree_id: number;
+  tree_species: string;
+  status: 'Alive' | 'Dead';
+  photo_blob: Blob;
+  photo_name: string;
+  created_at: string;
+}
+
+export interface VerifyResult {
+  verdict: 'PASS' | 'FLAG_DUPLICATE' | 'REJECT_BLUR';
+  image_phash: string;
+  image_dhash: string;
+  blur_score: number;
+  is_blurry: boolean;
+  is_duplicate: boolean;
+  closest_bit_distance: number | null;
+  exif_gps: { has_exif_gps: boolean; lat: number | null; lng: number | null; timestamp: string | null };
+  distance_from_drive_m: number | null;
+  out_of_drive_zone: boolean;
+}
+
+export interface UploadOutcome {
+  ok: boolean;
+  rejected: boolean;
+  message: string;
+  cv?: VerifyResult;
+  distanceM?: number | null;
+  outOfZone?: boolean;
+}
+
+export interface SyncSummary {
+  synced: number;
+  rejected: number;
+  failed: number;
+  details: string[];
+}
+
+const DB_NAME = 'greenwatch-offline';
+const SAPLING_STORE = 'pending_saplings';
+const SURVIVAL_STORE = 'pending_survivals';
+
+async function getDb() {
+  return openDB(DB_NAME, 2, {
+    upgrade(db) {
+      if (!db.objectStoreNames.contains(SAPLING_STORE)) {
+        db.createObjectStore(SAPLING_STORE, { keyPath: 'client_id' });
+      }
+      if (!db.objectStoreNames.contains(SURVIVAL_STORE)) {
+        db.createObjectStore(SURVIVAL_STORE, { keyPath: 'client_id' });
+      }
+    },
+  });
+}
+
+export function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const r = 6371000;
+  const p1 = (lat1 * Math.PI) / 180;
+  const p2 = (lat2 * Math.PI) / 180;
+  const dp = ((lat2 - lat1) * Math.PI) / 180;
+  const dl = ((lng2 - lng1) * Math.PI) / 180;
+  const a = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+  return Math.round(2 * r * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+}
+
+export async function queueOfflineSapling(
+  item: Omit<PendingSapling, 'client_id' | 'created_at'>
+): Promise<PendingSapling> {
+  const db = await getDb();
+  const record: PendingSapling = {
+    ...item,
+    client_id: crypto.randomUUID(),
+    created_at: new Date().toISOString(),
+  };
+  await db.put(SAPLING_STORE, record);
+  return record;
+}
+
+export async function queueOfflineSurvival(
+  item: Omit<PendingSurvival, 'client_id' | 'created_at'>
+): Promise<PendingSurvival> {
+  const db = await getDb();
+  const record: PendingSurvival = {
+    ...item,
+    client_id: crypto.randomUUID(),
+    created_at: new Date().toISOString(),
+  };
+  await db.put(SURVIVAL_STORE, record);
+  return record;
+}
+
+export async function getPendingSaplings(): Promise<PendingSapling[]> {
+  const db = await getDb();
+  return db.getAll(SAPLING_STORE);
+}
+
+export async function getPendingSurvivals(): Promise<PendingSurvival[]> {
+  const db = await getDb();
+  return db.getAll(SURVIVAL_STORE);
+}
+
+export async function getPendingTotalCount(): Promise<number> {
+  const [saplings, survivals] = await Promise.all([getPendingSaplings(), getPendingSurvivals()]);
+  return saplings.length + survivals.length;
+}
+
+export async function removePendingSapling(client_id: string): Promise<void> {
+  const db = await getDb();
+  await db.delete(SAPLING_STORE, client_id);
+}
+
+export async function removePendingSurvival(client_id: string): Promise<void> {
+  const db = await getDb();
+  await db.delete(SURVIVAL_STORE, client_id);
+}
+
+async function verifyPhotoWithApi(
+  blob: Blob,
+  fileName: string,
+  existingHashes: string[],
+  driveLat: number | null,
+  driveLng: number | null,
+  geofenceRadiusM: number
+): Promise<VerifyResult> {
+  const form = new FormData();
+  form.append('file', blob, fileName || 'photo.jpg');
+  form.append('existing_hashes', JSON.stringify(existingHashes));
+  if (driveLat !== null && driveLng !== null) {
+    form.append('drive_lat', String(driveLat));
+    form.append('drive_lng', String(driveLng));
+    form.append('geofence_radius_m', String(geofenceRadiusM));
+  }
+
+  const res = await fetch(`${API_BASE_URL}/verify-photo`, { method: 'POST', body: form });
+  if (!res.ok) {
+    throw new Error(`Photo verification API error (${res.status})`);
+  }
+  return (await res.json()) as VerifyResult;
+}
+
+async function uploadPhotoToStorage(folder: 'trees' | 'survival', clientId: string, blob: Blob, fileName: string): Promise<string> {
+  const ext = (fileName.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
+  const path = `${folder}/${clientId}.${ext}`;
+  const { error } = await supabase.storage.from('sapling-photos').upload(path, blob, {
+    upsert: true,
+    contentType: blob.type || 'image/jpeg',
+  });
+  if (error) throw new Error(`Storage upload failed: ${error.message}`);
+  const { data } = supabase.storage.from('sapling-photos').getPublicUrl(path);
+  return data.publicUrl;
+}
+
+export async function submitSaplingOnline(params: {
+  clientId?: string;
+  userId: string;
+  driveId: number | null;
+  driveLat: number | null;
+  driveLng: number | null;
+  geofenceRadiusM: number;
+  species: string;
+  lat: number;
+  lng: number;
+  locationSource: 'exif' | 'live_gps' | 'manual';
+  photoBlob: Blob;
+  photoName: string;
+}): Promise<UploadOutcome> {
+  const clientId = params.clientId || crypto.randomUUID();
+
+  // 1. Fetch existing hashes for real pHash duplicate screening
+  const { data: hashRows } = await supabase
+    .from('trees')
+    .select('image_phash')
+    .not('image_phash', 'is', null)
+    .order('created_at', { ascending: false })
+    .limit(500);
+
+  const existingHashes = (hashRows || [])
+    .map((r) => r.image_phash as string)
+    .filter((h) => typeof h === 'string' && h.length === 16);
+
+  // 2. Run FastAPI blur + pHash + EXIF + geofence screening
+  const cv = await verifyPhotoWithApi(
+    params.photoBlob,
+    params.photoName,
+    existingHashes,
+    params.driveLat,
+    params.driveLng,
+    params.geofenceRadiusM
+  );
+
+  if (cv.is_blurry) {
+    return {
+      ok: false,
+      rejected: true,
+      cv,
+      message: `Photo rejected as blurry (score ${cv.blur_score} < 100). Please retake a sharp photo.`,
+    };
+  }
+
+  // 3. Upload photo to Supabase Storage
+  const photoUrl = await uploadPhotoToStorage('trees', clientId, params.photoBlob, params.photoName);
+
+  // 4. Compute geofence fallback if GPS came from live_gps rather than EXIF
+  let distanceM = cv.distance_from_drive_m;
+  if (distanceM === null && params.driveLat !== null && params.driveLng !== null) {
+    distanceM = haversineMeters(params.lat, params.lng, params.driveLat, params.driveLng);
+  }
+  const outOfZone =
+    cv.out_of_drive_zone || (distanceM !== null && distanceM > params.geofenceRadiusM);
+
+  // 5. Idempotent insert into PostGIS trees table (ignoreDuplicates prevents RLS update conflict)
+  const { error } = await supabase.from('trees').upsert(
+    {
+      client_id: clientId,
+      drive_id: params.driveId,
+      planted_by: params.userId,
+      species: params.species.trim(),
+      location_geom: `SRID=4326;POINT(${params.lng} ${params.lat})`,
+      location_source: params.locationSource,
+      out_of_drive_zone: outOfZone,
+      photo_url: photoUrl,
+      blur_score: cv.blur_score,
+      image_phash: cv.image_phash,
+      image_dhash: cv.image_dhash,
+      duplicate_flag: cv.is_duplicate,
+      admin_verified: false,
+      status: 'Alive',
+    },
+    { onConflict: 'client_id', ignoreDuplicates: true }
+  );
+
+  if (error) throw new Error(`Database save failed: ${error.message}`);
+
+  const warnParts: string[] = [];
+  if (cv.is_duplicate) warnParts.push(`FLAGGED DUPLICATE (Hamming distance ${cv.closest_bit_distance})`);
+  if (outOfZone && distanceM !== null) warnParts.push(`Outside drive zone (${Math.round(distanceM)} m away)`);
+
+  return {
+    ok: true,
+    rejected: false,
+    cv,
+    distanceM,
+    outOfZone,
+    message:
+      warnParts.length > 0
+        ? `Saved with Admin review flag: ${warnParts.join(' | ')}`
+        : `Sapling verified & saved! (Blur ${cv.blur_score}, pHash ${cv.image_phash})`,
+  };
+}
+
+export async function submitSurvivalOnline(params: {
+  clientId?: string;
+  userId: string;
+  treeId: number;
+  status: 'Alive' | 'Dead';
+  photoBlob: Blob;
+  photoName: string;
+}): Promise<UploadOutcome> {
+  const clientId = params.clientId || crypto.randomUUID();
+
+  // Compare against previous survival photos + original planting photo to prevent photo recycling
+  const [{ data: treeRow }, { data: survivalRows }] = await Promise.all([
+    supabase.from('trees').select('image_phash').eq('id', params.treeId).maybeSingle(),
+    supabase
+      .from('survival_logs')
+      .select('image_phash')
+      .not('image_phash', 'is', null)
+      .order('checked_at', { ascending: false })
+      .limit(300),
+  ]);
+
+  const existingHashes: string[] = [];
+  if (treeRow?.image_phash) existingHashes.push(treeRow.image_phash as string);
+  for (const row of survivalRows || []) {
+    if (typeof row.image_phash === 'string' && row.image_phash.length === 16) {
+      existingHashes.push(row.image_phash);
+    }
+  }
+
+  const cv = await verifyPhotoWithApi(params.photoBlob, params.photoName, existingHashes, null, null, 500);
+  if (cv.is_blurry) {
+    return {
+      ok: false,
+      rejected: true,
+      cv,
+      message: `Survival photo rejected as blurry (score ${cv.blur_score} < 100). Retake clearly.`,
+    };
+  }
+
+  const photoUrl = await uploadPhotoToStorage('survival', clientId, params.photoBlob, params.photoName);
+
+  const { error } = await supabase.from('survival_logs').upsert(
+    {
+      client_id: clientId,
+      tree_id: params.treeId,
+      checked_by: params.userId,
+      status: params.status,
+      photo_url: photoUrl,
+      blur_score: cv.blur_score,
+      image_phash: cv.image_phash,
+      duplicate_flag: cv.is_duplicate,
+    },
+    { onConflict: 'client_id', ignoreDuplicates: true }
+  );
+
+  if (error) throw new Error(`Survival log save failed: ${error.message}`);
+
+  return {
+    ok: true,
+    rejected: false,
+    cv,
+    message: cv.is_duplicate
+      ? `Survival logged as ${params.status} (FLAGGED: photo resembles an earlier upload, distance ${cv.closest_bit_distance})`
+      : `Survival check saved: Sapling #${params.treeId} marked ${params.status}!`,
+  };
+}
+
+export async function syncAllPending(userId: string): Promise<SyncSummary> {
+  const summary: SyncSummary = { synced: 0, rejected: 0, failed: 0, details: [] };
+  if (!navigator.onLine) return summary;
+
+  const saplings = await getPendingSaplings();
+  for (const item of saplings) {
+    try {
+      const res = await submitSaplingOnline({
+        clientId: item.client_id,
+        userId,
+        driveId: item.drive_id,
+        driveLat: item.drive_lat,
+        driveLng: item.drive_lng,
+        geofenceRadiusM: item.geofence_radius_m,
+        species: item.species,
+        lat: item.lat,
+        lng: item.lng,
+        locationSource: item.location_source,
+        photoBlob: item.photo_blob,
+        photoName: item.photo_name,
+      });
+      if (res.ok) {
+        await removePendingSapling(item.client_id);
+        summary.synced += 1;
+        summary.details.push(`Synced sapling (${item.species}): ${res.message}`);
+      } else if (res.rejected) {
+        await removePendingSapling(item.client_id);
+        summary.rejected += 1;
+        summary.details.push(`Rejected queued sapling (${item.species}): ${res.message}`);
+      }
+    } catch (err) {
+      summary.failed += 1;
+      summary.details.push(`Retry pending for ${item.species}: ${(err as Error).message}`);
+    }
+  }
+
+  const survivals = await getPendingSurvivals();
+  for (const item of survivals) {
+    try {
+      const res = await submitSurvivalOnline({
+        clientId: item.client_id,
+        userId,
+        treeId: item.tree_id,
+        status: item.status,
+        photoBlob: item.photo_blob,
+        photoName: item.photo_name,
+      });
+      if (res.ok) {
+        await removePendingSurvival(item.client_id);
+        summary.synced += 1;
+        summary.details.push(`Synced survival (#${item.tree_id} ${item.status})`);
+      } else if (res.rejected) {
+        await removePendingSurvival(item.client_id);
+        summary.rejected += 1;
+        summary.details.push(`Rejected queued survival (#${item.tree_id}): ${res.message}`);
+      }
+    } catch (err) {
+      summary.failed += 1;
+      summary.details.push(`Retry pending for survival #${item.tree_id}: ${(err as Error).message}`);
+    }
+  }
+
+  return summary;
+}

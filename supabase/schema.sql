@@ -135,3 +135,61 @@ create policy "Admins read raw cutting reports" on public.cutting_reports
   for select using (
     exists (select 1 from public.users where id = auth.uid() and role = 'ngo_admin')
   );
+-- Coordinate-friendly views (for Track A Survival & Track B Leaflet Map)
+create or replace view public.drives_with_coords as
+select
+  id,
+  title,
+  organizer_id,
+  st_y(location_geom::geometry) as lat,
+  st_x(location_geom::geometry) as lng,
+  geofence_radius_m,
+  drive_date,
+  target_count,
+  status
+from public.plantation_drives;
+
+create or replace view public.trees_with_coords as
+select
+  t.id,
+  t.client_id,
+  t.drive_id,
+  d.title as drive_title,
+  t.planted_by,
+  u.name as volunteer_name,
+  u.org_or_usn,
+  t.species,
+  st_y(t.location_geom::geometry) as lat,
+  st_x(t.location_geom::geometry) as lng,
+  t.location_source,
+  t.out_of_drive_zone,
+  t.photo_url,
+  t.blur_score,
+  t.image_phash,
+  t.duplicate_flag,
+  t.admin_verified,
+  t.planted_date,
+  t.status,
+  t.created_at
+from public.trees t
+left join public.plantation_drives d on d.id = t.drive_id
+left join public.users u on u.id = t.planted_by;
+
+-- Auto-update trees.status whenever a volunteer submits an Alive/Dead survival log
+create or replace function public.sync_tree_status_from_survival()
+returns trigger
+language plpgsql
+security definer
+as $$
+begin
+  update public.trees
+  set status = new.status
+  where id = new.tree_id;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_sync_tree_status on public.survival_logs;
+create trigger trg_sync_tree_status
+after insert on public.survival_logs
+for each row execute function public.sync_tree_status_from_survival();
