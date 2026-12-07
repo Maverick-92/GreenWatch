@@ -22,26 +22,25 @@ export default function Auth({ onAuthSuccess }: AuthProps) {
 
     try {
       if (mode === 'signup') {
-        const { data, error } = await supabase.auth.signUp({ email: email.trim(), password });
+        const { data, error } = await supabase.auth.signUp({
+          email: email.trim(),
+          password,
+          options: {
+            data: {
+              name: name.trim() || email.split('@')[0],
+              role,
+              org_or_usn: orgOrUsn.trim() || null,
+            },
+          },
+        });
         if (error) throw error;
-
-        if (data.user) {
-          const { error: profileErr } = await supabase.from('users').upsert({
-            id: data.user.id,
-            name: name.trim() || email.split('@')[0],
-            email: email.trim(),
-            role,
-            org_or_usn: orgOrUsn.trim() || null,
-          });
-          if (profileErr) throw profileErr;
-        }
 
         if (data.session) {
           onAuthSuccess();
         } else {
           setMessage({
-            type: 'info',
-            text: 'Account created. Turn OFF "Confirm email" in Supabase Auth -> Email (or verify inbox), then sign in.',
+            type: 'ok',
+            text: 'Account created! Click the confirmation link sent to your email, then Sign In.',
           });
           setMode('login');
         }
