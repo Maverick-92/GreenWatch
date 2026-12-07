@@ -3,9 +3,10 @@ import { supabase } from '../lib/supabaseClient';
 
 interface AuthProps {
   onAuthSuccess: () => void;
+  onCancel?: () => void;
 }
 
-export default function Auth({ onAuthSuccess }: AuthProps) {
+export default function Auth({ onAuthSuccess, onCancel }: AuthProps) {
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -62,20 +63,26 @@ export default function Auth({ onAuthSuccess }: AuthProps) {
   return (
     <div className="gw-auth-wrap">
       <div className="gw-auth-card">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 20 }}>
-          <div className="gw-logo-mark">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-              <path d="M12 22v-9" />
-              <path d="M12 13C7 13 4 9.5 4 5c4.5 0 8 3 8 8Z" />
-              <path d="M12 13c5 0 8-3.5 8-8-4.5 0-8 3-8 8Z" />
-            </svg>
-          </div>
-          <div>
-            <div style={{ fontFamily: 'var(--display)', fontWeight: 800, fontSize: 18 }}>GreenWatch</div>
-            <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
-              Community Plantation & Verification Field Portal
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div className="gw-logo-mark">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                <path d="M12 22v-9" />
+                <path d="M12 13C7 13 4 9.5 4 5c4.5 0 8 3 8 8Z" />
+                <path d="M12 13c5 0 8-3.5 8-8-4.5 0-8 3-8 8Z" />
+              </svg>
+            </div>
+            <div>
+              <div style={{ fontFamily: 'var(--display)', fontWeight: 800, fontSize: 18 }}>GreenWatch</div>
+              <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>Volunteer & Admin Sign-In</div>
             </div>
           </div>
+
+          {onCancel && (
+            <button type="button" className="gw-btn sm secondary" onClick={onCancel}>
+              Back
+            </button>
+          )}
         </div>
 
         <div className="gw-segmented">
@@ -91,7 +98,7 @@ export default function Auth({ onAuthSuccess }: AuthProps) {
             className={`gw-seg-btn ${mode === 'signup' ? 'active' : ''}`}
             onClick={() => setMode('signup')}
           >
-            Create Account
+            Register
           </button>
         </div>
 
@@ -125,7 +132,7 @@ export default function Auth({ onAuthSuccess }: AuthProps) {
                   className="gw-input"
                   value={orgOrUsn}
                   onChange={(e) => setOrgOrUsn(e.target.value)}
-                  placeholder="e.g. 1RN25CI136 or RNSIT NSS"
+                  placeholder="e.g. 1RN25CI136"
                 />
               </div>
             </>

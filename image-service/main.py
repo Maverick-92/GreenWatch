@@ -2,9 +2,10 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from cv_engine import router as cv_router
+from drone_engine import router as drone_router
 from gee_engine import router as gee_router
 
-app = FastAPI(title="GreenWatch Verification & Satellite API")
+app = FastAPI(title="GreenWatch Verification, Drone CV & Satellite API")
 
 app.add_middleware(
     CORSMiddleware,
@@ -14,6 +15,7 @@ app.add_middleware(
 )
 
 app.include_router(cv_router)
+app.include_router(drone_router)
 app.include_router(gee_router)
 
 

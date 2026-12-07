@@ -4,9 +4,10 @@ import { supabase } from './lib/supabaseClient';
 import { getPendingTotalCount, syncAllPending } from './lib/offlineSync';
 import Auth from './pages/Auth';
 import Capture from './pages/Capture';
+import DroneAudit from './pages/DroneAudit';
 import Survival from './pages/Survival';
 
-type TabKey = 'capture' | 'survival' | 'map' | 'admin';
+type TabKey = 'drone' | 'capture' | 'survival' | 'map' | 'admin';
 
 interface UserProfile {
   name: string;
@@ -15,6 +16,7 @@ interface UserProfile {
 }
 
 const TAB_META: Record<TabKey, { label: string; title: string }> = {
+  drone: { label: 'Drone Audit', title: 'UAV Aerial Canopy Audit' },
   capture: { label: 'Log Sapling', title: 'Log New Sapling' },
   survival: { label: 'Survival', title: 'Survival Follow-Ups' },
   map: { label: 'Map', title: 'Interactive Map & NDVI' },
@@ -22,6 +24,18 @@ const TAB_META: Record<TabKey, { label: string; title: string }> = {
 };
 
 function NavIcon({ tab }: { tab: TabKey }) {
+  if (tab === 'drone') {
+    return (
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <circle cx="5" cy="5" r="2.5" />
+        <circle cx="19" cy="5" r="2.5" />
+        <circle cx="5" cy="19" r="2.5" />
+        <circle cx="19" cy="19" r="2.5" />
+        <path d="M7 7l3 3m4 0l3-3M7 17l3-3m4 0l3 3" />
+        <rect x="9.5" y="9.5" width="5" height="5" rx="1" />
+      </svg>
+    );
+  }
   if (tab === 'capture') {
     return (
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -55,9 +69,9 @@ function NavIcon({ tab }: { tab: TabKey }) {
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
-  const [authReady, setAuthReady] = useState(false);
+  const [showAuth, setShowAuth] = useState(false);
   const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [tab, setTab] = useState<TabKey>('capture');
+  const [tab, setTab] = useState<TabKey>('drone');
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [pendingCount, setPendingCount] = useState(0);
   const [syncing, setSyncing] = useState(false);
@@ -89,13 +103,10 @@ export default function App() {
   );
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
-      setSession(data.session);
-      setAuthReady(true);
-    });
-
+    supabase.auth.getSession().then(({ data }) => setSession(data.session));
     const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       setSession(nextSession);
+      if (nextSession) setShowAuth(false);
     });
     return () => listener.subscription.unsubscribe();
   }, []);
@@ -131,15 +142,21 @@ export default function App() {
     };
   }, [session, runSync]);
 
-  if (!authReady) {
-    return <div style={{ padding: 28, fontFamily: 'var(--sans)' }}>Loading GreenWatch...</div>;
+  if (showAuth && !session) {
+    return (
+      <Auth
+        onAuthSuccess={() => {
+          supabase.auth.getSession().then(({ data }) => {
+            setSession(data.session);
+            setShowAuth(false);
+          });
+        }}
+        onCancel={() => setShowAuth(false)}
+      />
+    );
   }
 
-  if (!session) {
-    return <Auth onAuthSuccess={() => supabase.auth.getSession().then(({ data }) => setSession(data.session))} />;
-  }
-
-  const tabs: TabKey[] = ['capture', 'survival', 'map', 'admin'];
+  const tabs: TabKey[] = ['drone', 'capture', 'survival', 'map', 'admin'];
 
   return (
     <div className="gw-layout">
@@ -155,7 +172,7 @@ export default function App() {
             </div>
             <div>
               <div className="gw-logo-title">GreenWatch</div>
-              <div className="gw-logo-tag">Field Verification v1</div>
+              <div className="gw-logo-tag">Ground · UAV · Satellite</div>
             </div>
           </div>
 
@@ -175,20 +192,35 @@ export default function App() {
         </div>
 
         <div className="gw-user-box">
-          <div>
-            <div className="gw-user-name">{profile?.name || session.user.email}</div>
-            <div className="gw-user-role">
-              {profile?.role || 'volunteer'}
-              {profile?.org_or_usn ? ` · ${profile.org_or_usn}` : ''}
-            </div>
-          </div>
-          <button
-            type="button"
-            className="gw-btn ghost-dark full"
-            onClick={() => supabase.auth.signOut()}
-          >
-            Sign Out
-          </button>
+          {session ? (
+            <>
+              <div>
+                <div className="gw-user-name">{profile?.name || session.user.email}</div>
+                <div className="gw-user-role">
+                  {profile?.role || 'volunteer'}
+                  {profile?.org_or_usn ? ` · ${profile.org_or_usn}` : ''}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="gw-btn ghost-dark full"
+                onClick={() => supabase.auth.signOut()}
+              >
+                Sign Out
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="gw-user-role">PUBLIC / GUEST MODE</div>
+              <button
+                type="button"
+                className="gw-btn primary full"
+                onClick={() => setShowAuth(true)}
+              >
+                Volunteer / Admin Sign In
+              </button>
+            </>
+          )}
         </div>
       </aside>
 
@@ -202,7 +234,7 @@ export default function App() {
               {isOnline ? 'Online' : 'Offline'}
             </span>
 
-            {pendingCount > 0 && (
+            {session && pendingCount > 0 && (
               <button
                 type="button"
                 className="gw-btn sm primary"
@@ -210,6 +242,12 @@ export default function App() {
                 onClick={() => runSync(session.user.id)}
               >
                 {syncing ? 'Syncing...' : `Sync ${pendingCount}`}
+              </button>
+            )}
+
+            {!session && (
+              <button type="button" className="gw-btn sm secondary" onClick={() => setShowAuth(true)}>
+                Sign In
               </button>
             )}
           </div>
@@ -222,8 +260,37 @@ export default function App() {
             </div>
           )}
 
-          {tab === 'capture' && <Capture userId={session.user.id} onQueueChange={refreshPending} />}
-          {tab === 'survival' && <Survival userId={session.user.id} onQueueChange={refreshPending} />}
+          {tab === 'drone' && <DroneAudit />}
+
+          {tab === 'capture' &&
+            (session ? (
+              <Capture userId={session.user.id} onQueueChange={refreshPending} />
+            ) : (
+              <div className="gw-card">
+                <h2 className="gw-card-title">Volunteer Sign-In Required for Database Writes</h2>
+                <p className="gw-card-sub" style={{ marginTop: 6, marginBottom: 14 }}>
+                  Sign in with your volunteer account so your saplings are linked to your USN / drive roster under PostGIS Row Level Security.
+                </p>
+                <button type="button" className="gw-btn primary" onClick={() => setShowAuth(true)}>
+                  Sign In / Register
+                </button>
+              </div>
+            ))}
+
+          {tab === 'survival' &&
+            (session ? (
+              <Survival userId={session.user.id} onQueueChange={refreshPending} />
+            ) : (
+              <div className="gw-card">
+                <h2 className="gw-card-title">Volunteer Sign-In Required for Survival Follow-Ups</h2>
+                <p className="gw-card-sub" style={{ marginTop: 6, marginBottom: 14 }}>
+                  Sign in to inspect planted saplings and submit verified Alive/Dead survival check-ins.
+                </p>
+                <button type="button" className="gw-btn primary" onClick={() => setShowAuth(true)}>
+                  Sign In / Register
+                </button>
+              </div>
+            ))}
 
           {tab === 'map' && (
             <div className="gw-card">
