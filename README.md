@@ -86,23 +86,6 @@ GreenWatch/
 
 ---
 
-## Environment Configuration
-
-### Frontend (`app/.env`)
-~~~env
-VITE_SUPABASE_URL=your_supabase_project_url
-VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
-VITE_CV_API_URL=https://your-render-service.onrender.com
-~~~
-
-### Backend (`image-service/.env` & Render Environment Variables)
-~~~env
-PLANTNET_API_KEY=your_plantnet_api_key
-GEMINI_API_KEY=your_gemini_api_key
-~~~
-
----
-
 ## Local Development & Android APK Build
 
 ### 1. Run FastAPI CV Service Locally
