@@ -60,11 +60,19 @@ export interface PendingSurvival {
 }
 
 export interface VerifyResult {
-  verdict: 'PASS' | 'FLAG_DUPLICATE' | 'REJECT_BLUR';
+  verdict: 'PASS' | 'FLAG_DUPLICATE' | 'FLAG_GEOFENCE' | 'REJECT_BLUR' | 'REJECT_NO_PLANT';
+  verification_status?: 'auto_verified' | 'needs_review' | 'rejected';
+  rejection_reason?: string | null;
   image_phash: string;
   image_dhash: string;
   blur_score: number;
   is_blurry: boolean;
+  foliage_pct?: number;
+  is_plant?: boolean;
+  species_common?: string | null;
+  species_scientific?: string | null;
+  species_confidence?: number;
+  species_source?: string | null;
   is_duplicate: boolean;
   closest_bit_distance: number | null;
   exif_gps: { has_exif_gps: boolean; lat: number | null; lng: number | null; timestamp: string | null };
@@ -79,6 +87,8 @@ export interface UploadOutcome {
   cv?: VerifyResult;
   distanceM?: number | null;
   outOfZone?: boolean;
+  autoVerified?: boolean;
+  detectedSpecies?: string;
 }
 
 export interface SyncSummary {
@@ -190,7 +200,12 @@ async function verifyPhotoWithApi(
   return (await res.json()) as VerifyResult;
 }
 
-async function uploadPhotoToStorage(folder: 'trees' | 'survival', clientId: string, blob: Blob, fileName: string): Promise<string> {
+async function uploadPhotoToStorage(
+  folder: 'trees' | 'survival',
+  clientId: string,
+  blob: Blob,
+  fileName: string
+): Promise<string> {
   const ext = (fileName.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
   const path = `${folder}/${clientId}.${ext}`;
   const { error } = await supabase.storage.from('sapling-photos').upload(path, blob, {
@@ -209,7 +224,7 @@ export async function submitSaplingOnline(params: {
   driveLat: number | null;
   driveLng: number | null;
   geofenceRadiusM: number;
-  species: string;
+  species?: string;
   lat: number;
   lng: number;
   locationSource: 'exif' | 'live_gps' | 'manual';
@@ -218,7 +233,7 @@ export async function submitSaplingOnline(params: {
 }): Promise<UploadOutcome> {
   const clientId = params.clientId || crypto.randomUUID();
 
-  // 1. Fetch existing hashes for real pHash duplicate screening
+  // 1. Fetch existing hashes for pHash duplicate screening
   const { data: hashRows } = await supabase
     .from('trees')
     .select('image_phash')
@@ -230,7 +245,7 @@ export async function submitSaplingOnline(params: {
     .map((r) => r.image_phash as string)
     .filter((h) => typeof h === 'string' && h.length === 16);
 
-  // 2. Run FastAPI blur + pHash + EXIF + geofence screening
+  // 2. Run FastAPI blur + ExG foliage + dual species ID + pHash + EXIF screening
   const cv = await verifyPhotoWithApi(
     params.photoBlob,
     params.photoName,
@@ -240,16 +255,29 @@ export async function submitSaplingOnline(params: {
     params.geofenceRadiusM
   );
 
-  if (cv.is_blurry) {
+  if (cv.is_blurry || cv.verdict === 'REJECT_BLUR') {
     return {
       ok: false,
       rejected: true,
       cv,
-      message: `Photo rejected as blurry (score ${cv.blur_score} < 100). Please retake a sharp photo.`,
+      message:
+        cv.rejection_reason ||
+        `Photo rejected as blurry (score ${cv.blur_score} < 100). Please retake a sharp photo.`,
     };
   }
 
-  // 3. Upload photo to Supabase Storage
+  if (cv.is_plant === false || cv.verdict === 'REJECT_NO_PLANT') {
+    return {
+      ok: false,
+      rejected: true,
+      cv,
+      message:
+        cv.rejection_reason ||
+        `No living plant detected (foliage ${cv.foliage_pct ?? 0}%). Point camera clearly at the sapling.`,
+    };
+  }
+
+  // 3. Upload verified photo to Supabase Storage
   const photoUrl = await uploadPhotoToStorage('trees', clientId, params.photoBlob, params.photoName);
 
   // 4. Compute geofence fallback if GPS came from live_gps rather than EXIF
@@ -260,13 +288,21 @@ export async function submitSaplingOnline(params: {
   const outOfZone =
     cv.out_of_drive_zone || (distanceM !== null && distanceM > params.geofenceRadiusM);
 
-  // 5. Idempotent insert into PostGIS trees table (ignoreDuplicates prevents RLS update conflict)
+  const detectedSpecies =
+    cv.species_common?.trim() ||
+    (params.species && params.species !== 'Auto-ID on sync' ? params.species.trim() : '') ||
+    'Unidentified Sapling';
+
+  const autoVerified =
+    cv.verification_status === 'auto_verified' && !outOfZone && !cv.is_duplicate;
+
+  // 5. Idempotent insert into PostGIS trees table
   const { error } = await supabase.from('trees').upsert(
     {
       client_id: clientId,
       drive_id: params.driveId,
       planted_by: params.userId,
-      species: params.species.trim(),
+      species: detectedSpecies,
       location_geom: `SRID=4326;POINT(${params.lng} ${params.lat})`,
       location_source: params.locationSource,
       out_of_drive_zone: outOfZone,
@@ -275,7 +311,7 @@ export async function submitSaplingOnline(params: {
       image_phash: cv.image_phash,
       image_dhash: cv.image_dhash,
       duplicate_flag: cv.is_duplicate,
-      admin_verified: false,
+      admin_verified: autoVerified,
       status: 'Alive',
     },
     { onConflict: 'client_id', ignoreDuplicates: true }
@@ -284,8 +320,11 @@ export async function submitSaplingOnline(params: {
   if (error) throw new Error(`Database save failed: ${error.message}`);
 
   const warnParts: string[] = [];
-  if (cv.is_duplicate) warnParts.push(`FLAGGED DUPLICATE (Hamming distance ${cv.closest_bit_distance})`);
-  if (outOfZone && distanceM !== null) warnParts.push(`Outside drive zone (${Math.round(distanceM)} m away)`);
+  if (cv.is_duplicate) warnParts.push(`Duplicate match (distance ${cv.closest_bit_distance})`);
+  if (outOfZone && distanceM !== null) warnParts.push(`Outside drive zone (${Math.round(distanceM)} m)`);
+  if (!autoVerified && warnParts.length === 0) warnParts.push('Low species confidence');
+
+  const confPct = cv.species_confidence ? `${Math.round(cv.species_confidence * 100)}%` : '';
 
   return {
     ok: true,
@@ -293,10 +332,12 @@ export async function submitSaplingOnline(params: {
     cv,
     distanceM,
     outOfZone,
+    autoVerified,
+    detectedSpecies,
     message:
       warnParts.length > 0
-        ? `Saved with Admin review flag: ${warnParts.join(' | ')}`
-        : `Sapling verified & saved! (Blur ${cv.blur_score}, pHash ${cv.image_phash})`,
+        ? `Saved for Admin Review (${detectedSpecies}): ${warnParts.join(' | ')}`
+        : `Auto-Verified! Identified as ${detectedSpecies}${confPct ? ` (${confPct})` : ''}.`,
   };
 }
 
@@ -310,7 +351,6 @@ export async function submitSurvivalOnline(params: {
 }): Promise<UploadOutcome> {
   const clientId = params.clientId || crypto.randomUUID();
 
-  // Compare against previous survival photos + original planting photo to prevent photo recycling
   const [{ data: treeRow }, { data: survivalRows }] = await Promise.all([
     supabase.from('trees').select('image_phash').eq('id', params.treeId).maybeSingle(),
     supabase
@@ -329,6 +369,7 @@ export async function submitSurvivalOnline(params: {
     }
   }
 
+  // Note: Only enforce blur on survival checks so 'Dead' brown saplings aren't rejected by ExG green check
   const cv = await verifyPhotoWithApi(params.photoBlob, params.photoName, existingHashes, null, null, 500);
   if (cv.is_blurry) {
     return {
@@ -391,15 +432,15 @@ export async function syncAllPending(userId: string): Promise<SyncSummary> {
       if (res.ok) {
         await removePendingSapling(item.client_id);
         summary.synced += 1;
-        summary.details.push(`Synced sapling (${item.species}): ${res.message}`);
+        summary.details.push(`Synced sapling (${res.detectedSpecies || item.species}): ${res.message}`);
       } else if (res.rejected) {
         await removePendingSapling(item.client_id);
         summary.rejected += 1;
-        summary.details.push(`Rejected queued sapling (${item.species}): ${res.message}`);
+        summary.details.push(`Rejected queued sapling: ${res.message}`);
       }
     } catch (err) {
       summary.failed += 1;
-      summary.details.push(`Retry pending for ${item.species}: ${(err as Error).message}`);
+      summary.details.push(`Retry pending: ${(err as Error).message}`);
     }
   }
 

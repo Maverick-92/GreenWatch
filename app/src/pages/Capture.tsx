@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabaseClient';
 import {
   type DriveRecord,
   type PendingSapling,
+  type VerifyResult,
   getPendingSaplings,
   haversineMeters,
   queueOfflineSapling,
@@ -15,31 +16,28 @@ interface CaptureProps {
   onQueueChange: () => void;
 }
 
-const SPECIES_SUGGESTIONS = [
-  'Neem',
-  'Honge (Pongamia)',
-  'Mango',
-  'Jamun',
-  'Jackfruit',
-  'Banyan',
-  'Peepal',
-  'Rain Tree',
-  'Tamarind',
-  'Mahogany',
-  'Teak',
-  'Unidentified Sapling',
-];
-
 const DRIVES_CACHE_KEY = 'greenwatch_drives_cache_v1';
+
+function formatEngineSource(source?: string | null): string {
+  if (!source) return '--';
+  if (source === 'consensus') return 'Pl@ntNet + Gemini Consensus';
+  if (source === 'plantnet') return 'Pl@ntNet v2';
+  if (source === 'plantnet_low') return 'Pl@ntNet (Low Conf)';
+  if (source === 'gemini') return 'Gemini Vision';
+  if (source === 'opencv_foliage_gate') return 'OpenCV Foliage Gate';
+  if (source === 'gemini_reject') return 'Gemini Vision Guard';
+  if (source === 'skipped_blur') return 'Blur Gate';
+  return source;
+}
 
 export default function Capture({ userId, onQueueChange }: CaptureProps) {
   const [drives, setDrives] = useState<DriveRecord[]>([]);
   const [driveId, setDriveId] = useState<string>('');
-  const [species, setSpecies] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [coords, setCoords] = useState<{ lat: number; lng: number; source: 'exif' | 'live_gps' } | null>(null);
-  const [lastCv, setLastCv] = useState<{ blur: number; phash: string; verdict: string } | null>(null);
+  const [lastCv, setLastCv] = useState<VerifyResult | null>(null);
+  const [lastAutoVerified, setLastAutoVerified] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'info' | 'ok' | 'warn' | 'danger'; text: string } | null>(null);
   const [queued, setQueued] = useState<PendingSapling[]>([]);
@@ -115,6 +113,7 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
     setPreviewUrl(URL.createObjectURL(picked));
     setCoords(null);
     setLastCv(null);
+    setLastAutoVerified(null);
     setFeedback({ type: 'info', text: 'Inspecting EXIF GPS metadata...' });
 
     try {
@@ -125,7 +124,7 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
           lng: Number(gps.longitude.toFixed(6)),
           source: 'exif',
         });
-        setFeedback({ type: 'ok', text: 'Coordinates extracted directly from photo EXIF.' });
+        setFeedback({ type: 'ok', text: 'Coordinates extracted from photo EXIF. Tap Verify & Log to identify species.' });
         return;
       }
     } catch {
@@ -140,12 +139,12 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
           lng: Number(pos.coords.longitude.toFixed(6)),
           source: 'live_gps',
         });
-        setFeedback({ type: 'ok', text: 'Live device GPS locked as fallback.' });
+        setFeedback({ type: 'ok', text: 'Live device GPS locked. Tap Verify & Log to identify species.' });
       },
       () => {
         setFeedback({
           type: 'danger',
-          text: 'Location access denied. Allow GPS in browser settings and retry.',
+          text: 'Location access denied. Allow GPS in phone settings and retry.',
         });
       },
       { enableHighAccuracy: true, timeout: 10000 }
@@ -159,7 +158,7 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
       drive_lat: selectedDrive?.lat ?? null,
       drive_lng: selectedDrive?.lng ?? null,
       geofence_radius_m: selectedDrive?.geofence_radius_m ?? 500,
-      species: species.trim() || 'Unidentified Sapling',
+      species: 'Auto-ID on sync',
       lat: coords.lat,
       lng: coords.lng,
       location_source: coords.source,
@@ -172,7 +171,7 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
     clearSelectedPhoto();
     setFeedback({
       type: 'warn',
-      text: `${reasonPrefix} Stored in offline outbox (${list.length} pending). Syncs automatically when online.`,
+      text: `${reasonPrefix} Saved to offline outbox (${list.length} pending). Species will auto-identify on sync.`,
     });
   }
 
@@ -183,7 +182,6 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
       return;
     }
 
-    const finalSpecies = species.trim() || 'Unidentified Sapling';
     setBusy(true);
     try {
       if (!navigator.onLine) {
@@ -191,14 +189,16 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
         return;
       }
 
-      setFeedback({ type: 'info', text: 'Running blur inspection, 64-bit pHash scan, and upload...' });
+      setFeedback({
+        type: 'info',
+        text: 'Running sharpness, ExG foliage check, pHash scan & dual AI species ID...',
+      });
       const result = await submitSaplingOnline({
         userId,
         driveId: selectedDrive ? selectedDrive.id : null,
         driveLat: selectedDrive?.lat ?? null,
         driveLng: selectedDrive?.lng ?? null,
         geofenceRadiusM: selectedDrive?.geofence_radius_m ?? 500,
-        species: finalSpecies,
         lat: coords.lat,
         lng: coords.lng,
         locationSource: coords.source,
@@ -207,12 +207,9 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
       });
 
       if (result.cv) {
-        setLastCv({
-          blur: result.cv.blur_score,
-          phash: result.cv.image_phash,
-          verdict: result.cv.verdict,
-        });
+        setLastCv(result.cv);
       }
+      setLastAutoVerified(result.rejected ? false : Boolean(result.autoVerified));
 
       if (result.rejected) {
         setFeedback({ type: 'danger', text: result.message });
@@ -220,7 +217,7 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
       }
 
       setFeedback({
-        type: result.cv?.is_duplicate || result.outOfZone ? 'warn' : 'ok',
+        type: result.autoVerified ? 'ok' : 'warn',
         text: result.message,
       });
       clearSelectedPhoto();
@@ -232,13 +229,33 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
     }
   }
 
+  const statusBadge = useMemo(() => {
+    if (lastCv) {
+      if (lastCv.verification_status === 'rejected' || lastCv.is_blurry || lastCv.is_plant === false) {
+        return { cls: 'warn', label: 'Rejected' };
+      }
+      if (lastAutoVerified) {
+        return { cls: 'ok', label: 'Auto-Verified' };
+      }
+      return { cls: 'warn', label: 'Admin Review' };
+    }
+    if (coords) {
+      return isOutOfZone
+        ? { cls: 'warn', label: 'Out of Zone' }
+        : { cls: 'ok', label: 'GPS Ready' };
+    }
+    return null;
+  }, [lastCv, lastAutoVerified, coords, isOutOfZone]);
+
   return (
     <div className="gw-grid-2">
       <div className="gw-card">
         <div className="gw-card-head">
           <div>
             <h2 className="gw-card-title">Sapling Evidence Capture</h2>
-            <p className="gw-card-sub">Any tree species accepted — verified for sharpness, location, and uniqueness.</p>
+            <p className="gw-card-sub">
+              Snap the sapling — GreenWatch automatically checks foliage, sharpness, duplicates, and species.
+            </p>
           </div>
         </div>
 
@@ -257,22 +274,6 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
                 </option>
               ))}
             </select>
-          </div>
-
-          <div className="gw-field">
-            <label className="gw-label">Species (type any tree name, or leave blank if unsure)</label>
-            <input
-              className="gw-input"
-              list="gw-species-list"
-              value={species}
-              onChange={(e) => setSpecies(e.target.value)}
-              placeholder="e.g. Neem, Mango, Honge, Oak, or leave blank"
-            />
-            <datalist id="gw-species-list">
-              {SPECIES_SUGGESTIONS.map((s) => (
-                <option key={s} value={s} />
-              ))}
-            </datalist>
           </div>
 
           <div className="gw-field">
@@ -302,9 +303,9 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
                     <circle cx="12" cy="13" r="3" />
                   </svg>
                 </div>
-                <div style={{ fontSize: 13.5, fontWeight: 600 }}>Capture or attach geo-tagged photo</div>
+                <div style={{ fontSize: 13.5, fontWeight: 600 }}>Capture or attach sapling photo</div>
                 <div style={{ fontSize: 12, color: 'var(--ink-tertiary)', marginTop: 3 }}>
-                  EXIF GPS is read first; live GPS is used automatically as backup.
+                  No manual species entry needed — AI identifies the plant during verification.
                 </div>
                 <div className="gw-dropzone-actions">
                   <button
@@ -354,7 +355,7 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
 
           <button className="gw-btn primary full" type="submit" disabled={busy || !file || !coords}>
             {busy
-              ? 'Screening & Uploading...'
+              ? 'Verifying & Identifying Species...'
               : navigator.onLine
                 ? 'Verify & Log Sapling'
                 : 'Queue Offline for Sync'}
@@ -364,48 +365,84 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
         {feedback && <div className={`gw-alert ${feedback.type}`}>{feedback.text}</div>}
       </div>
 
-      {/* Right Column: Live Telemetry & Offline Queue */}
+      {/* Right / Below Card: Live Verification Telemetry & Offline Queue */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         <div className="gw-card">
           <div className="gw-card-head" style={{ marginBottom: 12 }}>
             <h3 className="gw-card-title">Verification Telemetry</h3>
-            {coords && (
-              <span className={`gw-badge ${isOutOfZone ? 'warn' : 'ok'}`}>
-                {isOutOfZone ? 'Out of Zone' : 'GPS Ready'}
-              </span>
-            )}
+            {statusBadge && <span className={`gw-badge ${statusBadge.cls}`}>{statusBadge.label}</span>}
           </div>
 
           <div className="gw-telemetry">
+            <div className="gw-metric">
+              <div className="gw-metric-k">Identified Species</div>
+              <div className="gw-metric-v">
+                {lastCv
+                  ? lastCv.is_plant === false
+                    ? 'Not a Plant'
+                    : lastCv.species_common || 'Unidentified Sapling'
+                  : 'Awaiting scan'}
+              </div>
+              {lastCv?.species_scientific && (
+                <div style={{ fontSize: 11, fontStyle: 'italic', color: 'var(--ink-tertiary)', marginTop: 2 }}>
+                  {lastCv.species_scientific}
+                </div>
+              )}
+            </div>
+
+            <div className="gw-metric">
+              <div className="gw-metric-k">AI Confidence</div>
+              <div className="gw-metric-v">
+                {lastCv
+                  ? lastCv.species_confidence
+                    ? `${Math.round(lastCv.species_confidence * 100)}%`
+                    : '--'
+                  : '--'}
+              </div>
+              {lastCv?.species_source && (
+                <div style={{ fontSize: 11, color: 'var(--ink-tertiary)', marginTop: 2 }}>
+                  {formatEngineSource(lastCv.species_source)}
+                </div>
+              )}
+            </div>
+
+            <div className="gw-metric">
+              <div className="gw-metric-k">Foliage (ExG)</div>
+              <div className="gw-metric-v">
+                {lastCv?.foliage_pct !== undefined ? `${lastCv.foliage_pct}%` : '--'}
+              </div>
+            </div>
+
+            <div className="gw-metric">
+              <div className="gw-metric-k">Sharpness</div>
+              <div className="gw-metric-v">
+                {lastCv ? `${lastCv.blur_score} (${lastCv.is_blurry ? 'Blurry' : 'Sharp'})` : '--'}
+              </div>
+            </div>
+
             <div className="gw-metric">
               <div className="gw-metric-k">Coordinates</div>
               <div className="gw-metric-v">
                 {coords ? `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}` : 'Awaiting photo'}
               </div>
             </div>
-            <div className="gw-metric">
-              <div className="gw-metric-k">GPS Source</div>
-              <div className="gw-metric-v">
-                {coords ? (coords.source === 'exif' ? 'Photo EXIF' : 'Device GPS') : '--'}
-              </div>
-            </div>
+
             <div className="gw-metric">
               <div className="gw-metric-k">Drive Distance</div>
               <div className="gw-metric-v">
-                {geofenceDistance !== null ? `${geofenceDistance} m` : '--'}
-              </div>
-            </div>
-            <div className="gw-metric">
-              <div className="gw-metric-k">Last CV Check</div>
-              <div className="gw-metric-v">
-                {lastCv ? `${lastCv.verdict} (${lastCv.blur})` : '--'}
+                {geofenceDistance !== null
+                  ? `${geofenceDistance} m`
+                  : lastCv?.distance_from_drive_m !== null && lastCv?.distance_from_drive_m !== undefined
+                    ? `${Math.round(lastCv.distance_from_drive_m)} m`
+                    : '--'}
               </div>
             </div>
           </div>
 
           {lastCv && (
             <div style={{ marginTop: 10, fontSize: 11.5, color: 'var(--ink-secondary)' }}>
-              64-bit pHash: <span className="gw-mono">{lastCv.phash}</span>
+              64-bit pHash: <span className="gw-mono">{lastCv.image_phash}</span> · Verdict:{' '}
+              <strong>{lastCv.verdict}</strong>
             </div>
           )}
         </div>
