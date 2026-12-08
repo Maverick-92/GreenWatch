@@ -1,0 +1,242 @@
+import base64
+import io
+import json
+import os
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Dict, Optional
+
+import requests
+from PIL import Image
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
+PLANTNET_URL = "https://my-api.plantnet.org/v2/identify/all"
+GEMINI_MODEL = "gemini-3.8-flash"
+GEMINI_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
+
+
+def _prepare_jpeg(raw_bytes: bytes, max_side: int = 1280) -> bytes:
+    """Normalize any phone photo (PNG/WEBP/huge JPEG) into a fast ~1280px RGB JPEG."""
+    img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+    w, h = img.size
+    longest = max(w, h)
+    if longest > max_side:
+        scale = max_side / float(longest)
+        img = img.resize((int(w * scale), int(h * scale)), Image.LANCZOS)
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=88)
+    return buf.getvalue()
+
+
+def _call_plantnet(jpeg_bytes: bytes, api_key: str) -> Dict[str, Any]:
+    if not api_key:
+        return {"ok": False, "reason": "no_key"}
+    try:
+        resp = requests.post(
+            PLANTNET_URL,
+            params={"api-key": api_key, "lang": "en", "nb-results": 3},
+            files=[("images", ("sapling.jpg", jpeg_bytes, "image/jpeg"))],
+            data={"organs": "auto"},
+            timeout=12,
+        )
+        if resp.status_code == 404:
+            return {"ok": True, "is_plant": False, "score": 0.0, "reason": "not_recognized"}
+        resp.raise_for_status()
+        results = resp.json().get("results") or []
+        if not results:
+            return {"ok": True, "is_plant": False, "score": 0.0, "reason": "empty_results"}
+
+        top = results[0]
+        sp = top.get("species") or {}
+        sci = sp.get("scientificNameWithoutAuthor") or sp.get("scientificName") or ""
+        common_list = sp.get("commonNames") or []
+        common = common_list[0] if common_list else sci
+        score = float(top.get("score") or 0.0)
+        return {
+            "ok": True,
+            "is_plant": True,
+            "common_name": common,
+            "scientific_name": sci,
+            "score": round(score, 4),
+        }
+    except Exception as exc:
+        return {"ok": False, "reason": str(exc)}
+
+
+def _call_gemini(jpeg_bytes: bytes, api_key: str) -> Dict[str, Any]:
+    if not api_key:
+        return {"ok": False, "reason": "no_key"}
+
+    prompt = (
+        "You are a botanical verification assistant for an urban tree plantation app in India (Bengaluru). "
+        "Inspect this photo carefully.\n"
+        "1. First decide if the main subject is a real living plant, sapling, seedling, or tree "
+        "(NOT a green cloth, bottle, screen, keyboard, shoe, plastic plant, or blurry wall).\n"
+        "2. If it IS a real plant/sapling, identify the most likely species (prefer common Indian plantation "
+        "species like Neem, Pongamia/Honge, Peepal, Banyan, Ashoka, Rain Tree, Mahogany, Mango, Jamun, "
+        "Tamarind, Gulmohar, Teak, Bamboo, etc. when visually consistent).\n"
+        "Return ONLY valid JSON with these exact keys:\n"
+        '{"is_plant": true/false, "common_name": "string or null", '
+        '"scientific_name": "string or null", "confidence": 0.0 to 1.0, '
+        '"object_seen": "short 3-6 word description"}'
+    )
+    payload = {
+        "contents": [
+            {
+                "parts": [
+                    {"text": prompt},
+                    {
+                        "inline_data": {
+                            "mime_type": "image/jpeg",
+                            "data": base64.b64encode(jpeg_bytes).decode("ascii"),
+                        }
+                    },
+                ]
+            }
+        ],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "temperature": 0.1,
+        },
+    }
+    try:
+        resp = requests.post(
+            GEMINI_URL,
+            headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+            json=payload,
+            timeout=12,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        text = data["candidates"][0]["content"]["parts"][0]["text"]
+        parsed = json.loads(text)
+        return {
+            "ok": True,
+            "is_plant": bool(parsed.get("is_plant", True)),
+            "common_name": parsed.get("common_name") or "",
+            "scientific_name": parsed.get("scientific_name") or "",
+            "score": round(float(parsed.get("confidence") or 0.0), 4),
+            "object_seen": parsed.get("object_seen") or "",
+        }
+    except Exception as exc:
+        return {"ok": False, "reason": str(exc)}
+
+
+def _same_genus(sci_a: Optional[str], sci_b: Optional[str]) -> bool:
+    if not sci_a or not sci_b:
+        return False
+    return sci_a.strip().split()[0].lower() == sci_b.strip().split()[0].lower()
+
+
+def identify_species(raw_bytes: bytes) -> Dict[str, Any]:
+    """Run Pl@ntNet v2 and Gemini 3.8 Flash in parallel and arbitrate the best match."""
+    pn_key = os.getenv("PLANTNET_API_KEY", "").strip()
+    gm_key = os.getenv("GEMINI_API_KEY", "").strip()
+
+    if not pn_key and not gm_key:
+        return {
+            "is_plant": True,
+            "species_common": "Unidentified Sapling",
+            "species_scientific": None,
+            "species_confidence": 0.0,
+            "species_source": "unconfigured",
+            "needs_species_review": True,
+            "rejection_reason": None,
+            "engine_details": {},
+        }
+
+    jpeg_bytes = _prepare_jpeg(raw_bytes)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_pn = pool.submit(_call_plantnet, jpeg_bytes, pn_key)
+        f_gm = pool.submit(_call_gemini, jpeg_bytes, gm_key)
+        pn = f_pn.result()
+        gm = f_gm.result()
+
+    details = {"plantnet": pn, "gemini": gm}
+
+    # 1. Hard fake-plant catch: Gemini says NOT a plant AND Pl@ntNet has no strong match
+    pn_score = pn.get("score", 0.0) if pn.get("ok") else 0.0
+    if gm.get("ok") and not gm.get("is_plant") and gm.get("score", 0.0) >= 0.65 and pn_score < 0.35:
+        seen = gm.get("object_seen") or "non-plant object"
+        return {
+            "is_plant": False,
+            "species_common": None,
+            "species_scientific": None,
+            "species_confidence": 0.0,
+            "species_source": "gemini_reject",
+            "needs_species_review": False,
+            "rejection_reason": f"No sapling detected (looks like: {seen}).",
+            "engine_details": details,
+        }
+
+    pn_valid = pn.get("ok") and pn.get("is_plant") and bool(pn.get("scientific_name"))
+    gm_valid = gm.get("ok") and gm.get("is_plant") and bool(gm.get("common_name") or gm.get("scientific_name"))
+
+    # 2. Both agree on genus -> Consensus Match
+    if pn_valid and gm_valid and _same_genus(pn.get("scientific_name"), gm.get("scientific_name")):
+        best_conf = round(min(0.99, max(pn["score"], gm["score"]) + 0.08), 4)
+        return {
+            "is_plant": True,
+            "species_common": gm["common_name"] or pn["common_name"],
+            "species_scientific": pn["scientific_name"],
+            "species_confidence": best_conf,
+            "species_source": "consensus",
+            "needs_species_review": False,
+            "rejection_reason": None,
+            "engine_details": details,
+        }
+
+    # 3. Pl@ntNet confident botanical match
+    if pn_valid and pn["score"] >= 0.30:
+        return {
+            "is_plant": True,
+            "species_common": pn["common_name"],
+            "species_scientific": pn["scientific_name"],
+            "species_confidence": pn["score"],
+            "species_source": "plantnet",
+            "needs_species_review": False,
+            "rejection_reason": None,
+            "engine_details": details,
+        }
+
+    # 4. Gemini handles young nursery saplings where Pl@ntNet scores low
+    if gm_valid and gm["score"] >= 0.45:
+        return {
+            "is_plant": True,
+            "species_common": gm["common_name"] or gm["scientific_name"],
+            "species_scientific": gm["scientific_name"] or None,
+            "species_confidence": gm["score"],
+            "species_source": "gemini",
+            "needs_species_review": gm["score"] < 0.65,
+            "rejection_reason": None,
+            "engine_details": details,
+        }
+
+    # 5. Weak Pl@ntNet match -> accept as sapling, flag for optional check
+    if pn_valid and pn["score"] > 0.05:
+        return {
+            "is_plant": True,
+            "species_common": pn["common_name"],
+            "species_scientific": pn["scientific_name"],
+            "species_confidence": pn["score"],
+            "species_source": "plantnet_low",
+            "needs_species_review": True,
+            "rejection_reason": None,
+            "engine_details": details,
+        }
+
+    # 6. Graceful fallback if both APIs timed out or hit quota (trust OpenCV gate)
+    return {
+        "is_plant": True,
+        "species_common": "Unidentified Sapling",
+        "species_scientific": None,
+        "species_confidence": 0.0,
+        "species_source": "fallback",
+        "needs_species_review": True,
+        "rejection_reason": None,
+        "engine_details": details,
+    }

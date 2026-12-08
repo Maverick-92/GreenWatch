@@ -1,3 +1,4 @@
+import asyncio
 import io
 import json
 import math
@@ -8,10 +9,13 @@ import numpy as np
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from PIL import Image
 
+from species_engine import identify_species
+
 router = APIRouter(tags=["CV Anti-Fraud"])
 
 BLUR_THRESHOLD = 100.0
 DUPLICATE_MAX_BITS = 8
+MIN_FOLIAGE_PCT = 3.5
 
 
 def compute_blur_score(img_bgr: np.ndarray) -> float:
@@ -22,6 +26,19 @@ def compute_blur_score(img_bgr: np.ndarray) -> float:
     ch, cw = gray.shape
     roi = gray[int(ch * 0.2) : int(ch * 0.8), int(cw * 0.2) : int(cw * 0.8)]
     return float(cv2.Laplacian(roi, cv2.CV_64F).var())
+
+
+def compute_foliage_pct(img_bgr: np.ndarray) -> float:
+    """Fast RGB vegetation coverage check (ExG + VARI) before calling external APIs."""
+    h, w = img_bgr.shape[:2]
+    scale = 640.0 / max(w, h, 1)
+    small = cv2.resize(img_bgr, (max(1, int(w * scale)), max(1, int(h * scale)))).astype(np.float32) / 255.0
+    b, g, r = small[:, :, 0], small[:, :, 1], small[:, :, 2]
+
+    exg = 2.0 * g - r - b
+    vari = np.clip((g - r) / (g + r - b + 1e-6), -1.0, 1.0)
+    mask = (exg > 0.06) & (vari > 0.0) & (g > 0.12)
+    return round(float(np.mean(mask) * 100.0), 2)
 
 
 def compute_phash(gray_img: np.ndarray) -> str:
@@ -108,6 +125,9 @@ async def verify_photo(
     blur_score = round(compute_blur_score(img), 2)
     is_blurry = blur_score < BLUR_THRESHOLD
 
+    foliage_pct = compute_foliage_pct(img)
+    has_foliage = foliage_pct >= MIN_FOLIAGE_PCT
+
     photo_phash = compute_phash(gray)
     photo_dhash = compute_dhash(gray)
     exif_gps = extract_exif_gps(raw)
@@ -133,14 +153,66 @@ async def verify_photo(
         distance_from_drive_m = haversine_m(exif_gps["lat"], exif_gps["lng"], drive_lat, drive_lng)
         out_of_drive_zone = distance_from_drive_m > geofence_radius_m
 
-    verdict = "REJECT_BLUR" if is_blurry else ("FLAG_DUPLICATE" if is_duplicate else "PASS")
+    # Gate 2: Only call Pl@ntNet + Gemini if sharpness & OpenCV foliage gate pass
+    if is_blurry:
+        species_info = {
+            "is_plant": False,
+            "species_common": None,
+            "species_scientific": None,
+            "species_confidence": 0.0,
+            "species_source": "skipped_blur",
+            "needs_species_review": False,
+            "rejection_reason": f"Photo is too blurry (sharpness {blur_score} < {BLUR_THRESHOLD}). Hold steady and retake.",
+        }
+    elif not has_foliage:
+        species_info = {
+            "is_plant": False,
+            "species_common": None,
+            "species_scientific": None,
+            "species_confidence": 0.0,
+            "species_source": "opencv_foliage_gate",
+            "needs_species_review": False,
+            "rejection_reason": f"No plant foliage detected ({foliage_pct}% green). Point camera clearly at the sapling.",
+        }
+    else:
+        species_info = await asyncio.to_thread(identify_species, raw)
+
+    is_plant = bool(species_info.get("is_plant", False))
+    rejection_reason = species_info.get("rejection_reason")
+
+    if is_blurry:
+        verdict = "REJECT_BLUR"
+        verification_status = "rejected"
+    elif not is_plant:
+        verdict = "REJECT_NO_PLANT"
+        verification_status = "rejected"
+    elif is_duplicate:
+        verdict = "FLAG_DUPLICATE"
+        verification_status = "needs_review"
+    elif out_of_drive_zone:
+        verdict = "FLAG_GEOFENCE"
+        verification_status = "needs_review"
+    elif species_info.get("needs_species_review"):
+        verdict = "PASS"
+        verification_status = "needs_review"
+    else:
+        verdict = "PASS"
+        verification_status = "auto_verified"
 
     return {
         "verdict": verdict,
+        "verification_status": verification_status,
+        "rejection_reason": rejection_reason,
         "image_phash": photo_phash,
         "image_dhash": photo_dhash,
         "blur_score": blur_score,
         "is_blurry": is_blurry,
+        "foliage_pct": foliage_pct,
+        "is_plant": is_plant,
+        "species_common": species_info.get("species_common"),
+        "species_scientific": species_info.get("species_scientific"),
+        "species_confidence": species_info.get("species_confidence", 0.0),
+        "species_source": species_info.get("species_source"),
         "is_duplicate": is_duplicate,
         "closest_bit_distance": min_distance if stored else None,
         "exif_gps": exif_gps,

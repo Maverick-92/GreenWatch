@@ -1,3 +1,4 @@
+import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -21,4 +22,10 @@ app.include_router(gee_router)
 
 @app.get("/health")
 def health():
-    return {"status": "ok"}
+    return {
+        "status": "ok",
+        "species_engines": {
+            "plantnet": bool(os.getenv("PLANTNET_API_KEY")),
+            "gemini": bool(os.getenv("GEMINI_API_KEY")),
+        },
+    }

@@ -1,0 +1,80 @@
+import { type FormEvent, useState } from 'react';
+import { supabase } from '../lib/supabaseClient';
+
+interface ProfileSetupProps {
+    userId: string;
+    defaultName: string;
+    onDone: (profile: { name: string; role: string; org_or_usn: string }) => void;
+}
+
+export default function ProfileSetup({ userId, defaultName, onDone }: ProfileSetupProps) {
+    const [name, setName] = useState(defaultName);
+    const [role, setRole] = useState<'volunteer' | 'ngo_admin'>('volunteer');
+    const [orgOrUsn, setOrgOrUsn] = useState('');
+    const [saving, setSaving] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+
+    async function handleSave(e: FormEvent) {
+        e.preventDefault();
+        setSaving(true);
+        setError(null);
+        try {
+            const finalName = name.trim() || defaultName;
+            const finalOrg = orgOrUsn.trim() || 'Independent';
+            const { error: dbErr } = await supabase
+                .from('users')
+                .update({ name: finalName, role, org_or_usn: finalOrg })
+                .eq('id', userId);
+            if (dbErr) throw dbErr;
+            onDone({ name: finalName, role, org_or_usn: finalOrg });
+        } catch (err) {
+            setError((err as Error).message);
+        } finally {
+            setSaving(false);
+        }
+    }
+
+    return (
+        <div className="gw-auth-wrap">
+            <div className="gw-auth-card">
+                <div style={{ fontFamily: 'var(--display)', fontWeight: 800, fontSize: 18, marginBottom: 4 }}>
+                    Finish Your Profile
+                </div>
+                <div style={{ fontSize: 13, color: 'var(--ink-secondary)', marginBottom: 18 }}>
+                    One-time setup so GreenWatch unlocks the right tabs for you.
+                </div>
+
+                <form onSubmit={handleSave}>
+                    <div className="gw-field">
+                        <label className="gw-label">Full Name</label>
+                        <input className="gw-input" required value={name} onChange={(e) => setName(e.target.value)} />
+                    </div>
+
+                    <div className="gw-field">
+                        <label className="gw-label">Role</label>
+                        <select className="gw-select" value={role} onChange={(e) => setRole(e.target.value as 'volunteer' | 'ngo_admin')}>
+                            <option value="volunteer">Volunteer / Student (NSS / AICTE)</option>
+                            <option value="ngo_admin">NGO / Faculty Admin</option>
+                        </select>
+                    </div>
+
+                    <div className="gw-field">
+                        <label className="gw-label">USN or Organization</label>
+                        <input
+                            className="gw-input"
+                            value={orgOrUsn}
+                            onChange={(e) => setOrgOrUsn(e.target.value)}
+                            placeholder="e.g. 1RN25CI136 or RNSIT NSS"
+                        />
+                    </div>
+
+                    <button className="gw-btn primary full" type="submit" disabled={saving}>
+                        {saving ? 'Saving...' : 'Save & Continue'}
+                    </button>
+                </form>
+
+                {error && <div className="gw-alert danger">{error}</div>}
+            </div>
+        </div>
+    );
+}

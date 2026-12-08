@@ -7,6 +7,9 @@ import Capture from './pages/Capture';
 import DroneAudit from './pages/DroneAudit';
 import PublicHome from './pages/PublicHome';
 import Survival from './pages/Survival';
+import ProfileSetup from './pages/ProfileSetup';
+import { App as CapApp } from '@capacitor/app';
+import { Browser } from '@capacitor/browser';
 
 type TabKey = 'home' | 'capture' | 'survival' | 'drone' | 'map' | 'cutting' | 'admin';
 type AppRole = 'public' | 'volunteer' | 'ngo_admin';
@@ -97,6 +100,7 @@ function NavIcon({ tab }: { tab: TabKey }) {
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [profileLoaded, setProfileLoaded] = useState(false);
   const [authModal, setAuthModal] = useState<{ mode: 'login' | 'signup'; role: 'volunteer' | 'ngo_admin' } | null>(
     null
   );
@@ -155,8 +159,34 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const sub = CapApp.addListener('appUrlOpen', async ({ url }) => {
+      if (!url.startsWith('com.rnsit.greenwatch://login-callback')) return;
+      await Browser.close().catch(() => { });
+
+      const parsed = new URL(url);
+      const code = parsed.searchParams.get('code');
+      if (code) {
+        await supabase.auth.exchangeCodeForSession(code);
+        return;
+      }
+
+      const hash = new URLSearchParams(url.split('#')[1] || '');
+      const access_token = hash.get('access_token');
+      const refresh_token = hash.get('refresh_token');
+      if (access_token && refresh_token) {
+        await supabase.auth.setSession({ access_token, refresh_token });
+      }
+    });
+
+    return () => {
+      sub.then((h) => h.remove());
+    };
+  }, []);
+
+  useEffect(() => {
     if (!session?.user) {
       setProfile(null);
+      setProfileLoaded(false);
       return;
     }
     supabase
@@ -166,6 +196,7 @@ export default function App() {
       .maybeSingle()
       .then(({ data }) => {
         if (data) setProfile(data as UserProfile);
+        setProfileLoaded(true);
       });
     refreshPending();
   }, [session, refreshPending]);
@@ -197,6 +228,16 @@ export default function App() {
           });
         }}
         onCancel={() => setAuthModal(null)}
+      />
+    );
+  }
+
+  if (session && profileLoaded && profile && !profile.org_or_usn) {
+    return (
+      <ProfileSetup
+        userId={session.user.id}
+        defaultName={profile.name || session.user.email?.split('@')[0] || 'Volunteer'}
+        onDone={(updated) => setProfile(updated)}
       />
     );
   }
@@ -304,6 +345,17 @@ export default function App() {
                 onClick={() => setAuthModal({ mode: 'login', role: 'volunteer' })}
               >
                 Sign In
+              </button>
+
+            )}
+
+            {session && (
+              <button
+                type="button"
+                className="gw-btn sm secondary"
+                onClick={() => supabase.auth.signOut()}
+              >
+                Sign Out
               </button>
             )}
           </div>

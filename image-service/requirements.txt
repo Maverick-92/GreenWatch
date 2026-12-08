@@ -4,3 +4,5 @@ python-multipart>=0.0.20
 opencv-python-headless>=4.10.0
 numpy>=2.1.0
 pillow>=11.0.0
+requests>=2.31.0
+python-dotenv
