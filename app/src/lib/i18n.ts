@@ -1,4 +1,4 @@
-﻿export type LangCode = 'en' | 'kn' | 'hi';
+export type LangCode = 'en' | 'kn' | 'hi';
 
 export const LANG_LABELS: Record<LangCode, string> = {
   en: 'EN',
@@ -99,6 +99,7 @@ export function getSavedLang(): LangCode {
 export function saveLang(lang: LangCode): void {
   try {
     localStorage.setItem(STORAGE_KEY, lang);
+    window.dispatchEvent(new CustomEvent('gw-lang-change', { detail: lang }));
   } catch {
     // ignore storage errors
   }
@@ -106,4 +107,13 @@ export function saveLang(lang: LangCode): void {
 
 export function t(lang: LangCode, key: string, fallback?: string): string {
   return UI_STRINGS[lang]?.[key] || UI_STRINGS.en[key] || fallback || key;
+}
+
+export function subscribeLang(cb: (lang: LangCode) => void): () => void {
+  const handler = (e: Event) => {
+    const next = (e as CustomEvent<LangCode>).detail || getSavedLang();
+    cb(next);
+  };
+  window.addEventListener('gw-lang-change', handler);
+  return () => window.removeEventListener('gw-lang-change', handler);
 }

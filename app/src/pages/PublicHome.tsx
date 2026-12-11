@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
+import { PublicLeaderboardCard } from '../components/PublicLeaderboardCard';
 
 interface PublicHomeProps {
   onOpenAuth: (mode: 'login' | 'signup', role: 'volunteer' | 'ngo_admin') => void;
@@ -263,6 +264,8 @@ export default function PublicHome({ onOpenAuth, onNavigate }: PublicHomeProps) 
           </button>
         </div>
       </div>
+
+      <PublicLeaderboardCard supabase={supabase} />
     </div>
   );
 }

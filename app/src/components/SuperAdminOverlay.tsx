@@ -1,4 +1,4 @@
-﻿import { type FormEvent, useCallback, useEffect, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { downloadImpactCertificate } from '../lib/certificate';
 import { downloadCsv } from '../lib/csvExport';
@@ -203,6 +203,16 @@ export function SuperAdminOverlay({ open, onClose, supabase }: SuperAdminOverlay
       trustScore: trust,
     });
     setNotice(`Generated PDF certificate (${certId}) for ${v.name || 'Volunteer'}.`);
+  }
+
+  async function exportRawTable(table: 'trees' | 'survival_logs', filename: string) {
+    const { data, error } = await supabase.from(table).select('*').limit(5000);
+    if (error || !data?.length) {
+      setDataError(error ? error.message : `No rows found in ${table}.`);
+      return;
+    }
+    downloadCsv(filename, data as Record<string, unknown>[]);
+    setNotice(`Exported ${data.length} rows from ${table}.`);
   }
 
   if (!open) return null;
@@ -634,6 +644,20 @@ export function SuperAdminOverlay({ open, onClose, supabase }: SuperAdminOverlay
                       onClick={() => downloadCsv('greenwatch-ndvi-crosscheck.csv', ndviSites as unknown as Record<string, unknown>[])}
                     >
                       Export NDVI Cross-Check CSV
+                    </button>
+                    <button
+                      type="button"
+                      style={btnStyle('#2d6a4f', '#ffffff')}
+                      onClick={() => void exportRawTable('trees', 'greenwatch-plantations-raw.csv')}
+                    >
+                      Export Raw Plantations (trees) CSV
+                    </button>
+                    <button
+                      type="button"
+                      style={btnStyle('#2d6a4f', '#ffffff')}
+                      onClick={() => void exportRawTable('survival_logs', 'greenwatch-survival-logs-raw.csv')}
+                    >
+                      Export Raw Survival Logs CSV
                     </button>
                   </div>
                 </div>

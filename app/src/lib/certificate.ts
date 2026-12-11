@@ -1,4 +1,4 @@
-﻿import { jsPDF } from 'jspdf';
+import { jsPDF } from 'jspdf';
 
 export interface CertificateData {
   volunteerName: string;
@@ -8,6 +8,7 @@ export interface CertificateData {
   survivalRatePct: number;
   trustScore: number;
   issuedDate?: string;
+  dateRange?: string | null;
 }
 
 function buildVerificationId(name: string, verifiedCount: number): string {
@@ -32,7 +33,6 @@ export function downloadImpactCertificate(data: CertificateData): string {
     year: 'numeric',
   });
 
-  // Background & double border
   doc.setFillColor(246, 250, 247);
   doc.rect(0, 0, w, h, 'F');
 
@@ -44,7 +44,6 @@ export function downloadImpactCertificate(data: CertificateData): string {
   doc.setLineWidth(0.7);
   doc.rect(14, 14, w - 28, h - 28);
 
-  // Header
   doc.setTextColor(27, 67, 50);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
@@ -57,7 +56,6 @@ export function downloadImpactCertificate(data: CertificateData): string {
   doc.setLineWidth(0.8);
   doc.line(75, 55, w - 75, 55);
 
-  // Recipient
   doc.setTextColor(75, 85, 99);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(13);
@@ -81,11 +79,16 @@ export function downloadImpactCertificate(data: CertificateData): string {
   doc.text(
     'has contributed verified geo-tagged plantation and survival monitoring records through GreenWatch.',
     w / 2,
-    104,
+    103,
     { align: 'center' }
   );
 
-  // Metric boxes
+  if (data.dateRange) {
+    doc.setFontSize(10.5);
+    doc.setTextColor(75, 85, 99);
+    doc.text(`Activity Period: ${data.dateRange}`, w / 2, 111, { align: 'center' });
+  }
+
   const metrics = [
     { label: 'VERIFIED SAPLINGS', value: String(data.verifiedSaplings) },
     { label: 'TOTAL LOGGED', value: String(data.totalPlanted) },
@@ -97,7 +100,7 @@ export function downloadImpactCertificate(data: CertificateData): string {
   const boxH = 26;
   const gap = 8;
   const startX = (w - (metrics.length * boxW + (metrics.length - 1) * gap)) / 2;
-  const boxY = 116;
+  const boxY = 118;
 
   metrics.forEach((m, idx) => {
     const x = startX + idx * (boxW + gap);
@@ -117,7 +120,6 @@ export function downloadImpactCertificate(data: CertificateData): string {
     doc.text(m.label, x + boxW / 2, boxY + 20, { align: 'center' });
   });
 
-  // Footer
   doc.setTextColor(75, 85, 99);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(10);

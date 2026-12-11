@@ -10,6 +10,20 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
       rel="stylesheet"
     />
+      <script>
+      window.addEventListener('error', function (e) {
+        document.body.innerHTML =
+          '<pre style="padding:16px;color:#b91c1c;white-space:pre-wrap;font-size:13px;">' +
+          'JS ERROR:\n' + (e.message || e) + '\n' + (e.filename || '') + ':' + (e.lineno || '') +
+          '</pre>';
+      });
+      window.addEventListener('unhandledrejection', function (e) {
+        document.body.innerHTML =
+          '<pre style="padding:16px;color:#b91c1c;white-space:pre-wrap;font-size:13px;">' +
+          'PROMISE ERROR:\n' + (e.reason && (e.reason.stack || e.reason.message) || e.reason) +
+          '</pre>';
+      });
+    </script>
   </head>
   <body>
     <div id="root"></div>

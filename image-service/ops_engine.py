@@ -1,4 +1,4 @@
-﻿import base64
+import base64
 import hashlib
 import hmac
 import json
@@ -339,7 +339,7 @@ def ndvi_survival_crosscheck(_op: str = Depends(_verify_ops_token)):
             pass
 
         ndvi_delta = round(ndvi_current - ndvi_baseline, 4)
-        mismatch = planted >= 3 and reported_alive_pct >= 75.0 and ndvi_delta <= -0.02
+        mismatch = planted >= 3 and reported_alive_pct >= 75.0 and ndvi_delta <= 0.0
 
         results.append(
             {
@@ -356,3 +356,15 @@ def ndvi_survival_crosscheck(_op: str = Depends(_verify_ops_token)):
         )
 
     return {"sites": results}
+
+
+@router.post("/reminders/run")
+def trigger_followup_scheduler(_op: str = Depends(_verify_ops_token)):
+    """Manually execute the 30/90/180-day follow-up reminder job in Supabase."""
+    url, key = _sb_config()
+    if not url or not key:
+        raise HTTPException(status_code=503, detail="SUPABASE_SERVICE_ROLE_KEY not configured")
+    r = requests.post(f"{url}/rest/v1/rpc/run_followup_reminder_job", headers=_sb_headers(key), json={}, timeout=8)
+    if r.status_code not in (200, 201):
+        raise HTTPException(status_code=502, detail=f"Scheduler RPC failed: {r.text}")
+    return r.json()

@@ -6,6 +6,7 @@ import {
   queueOfflineSurvival,
   submitSurvivalOnline,
 } from '../lib/offlineSync';
+import { VolunteerRemindersBanner } from '../components/VolunteerRemindersBanner';
 
 interface SurvivalProps {
   userId: string;
@@ -134,6 +135,7 @@ export default function Survival({ userId, onQueueChange }: SurvivalProps) {
 
   return (
     <div>
+      <VolunteerRemindersBanner supabase={supabase} userId={userId} />
       {selectedTree && (
         <div className="gw-card" style={{ marginBottom: 18, borderColor: 'var(--accent)' }}>
           <div className="gw-card-head">
