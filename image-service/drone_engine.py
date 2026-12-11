@@ -1,5 +1,6 @@
+﻿import asyncio
 import base64
-from typing import Tuple
+from typing import Optional, Tuple
 
 import cv2
 import numpy as np
@@ -10,12 +11,35 @@ from cv_engine import extract_exif_gps
 router = APIRouter(prefix="/drone", tags=["Drone Aerial CV"])
 
 MAX_WIDTH = 1024
+MAX_DRONE_UPLOAD_BYTES = 15 * 1024 * 1024  # 15 MB cap per aerial image for Render 512 MB RAM safety
+_DRONE_SEMAPHORE = asyncio.Semaphore(1)    # Compare holds two frames + ORB + warp in memory
+
+
+async def _read_drone_upload_bounded(
+    file: UploadFile, max_bytes: Optional[int] = None
+) -> bytes:
+    if max_bytes is None:
+        max_bytes = MAX_DRONE_UPLOAD_BYTES
+    chunks = []
+    total = 0
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Aerial image exceeds {max_bytes // (1024 * 1024)} MB limit.",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 def _decode_and_resize(raw: bytes, max_width: int = MAX_WIDTH) -> np.ndarray:
     img = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
     if img is None:
-        raise HTTPException(status_code=400, detail="Invalid aerial image file")
+        raise ValueError("Invalid aerial image file")
     h, w = img.shape[:2]
     if w > max_width:
         scale = max_width / float(w)
@@ -26,11 +50,13 @@ def _decode_and_resize(raw: bytes, max_width: int = MAX_WIDTH) -> np.ndarray:
 def _encode_jpeg_b64(img_bgr: np.ndarray, quality: int = 86) -> str:
     ok, buf = cv2.imencode(".jpg", img_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
     if not ok:
-        raise HTTPException(status_code=500, detail="Failed to encode output preview")
+        raise RuntimeError("Failed to encode output preview")
     return "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode("ascii")
 
 
-def _compute_vegetation_indices(img_bgr: np.ndarray, exg_threshold: float) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _compute_vegetation_indices(
+    img_bgr: np.ndarray, exg_threshold: float
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     rgb = img_bgr.astype(np.float32) / 255.0
     b, g, r = rgb[:, :, 0], rgb[:, :, 1], rgb[:, :, 2]
 
@@ -46,7 +72,9 @@ def _compute_vegetation_indices(img_bgr: np.ndarray, exg_threshold: float) -> Tu
     return exg, vari, clean_mask
 
 
-def _try_align_after_to_before(before_bgr: np.ndarray, after_bgr: np.ndarray) -> Tuple[np.ndarray, bool]:
+def _try_align_after_to_before(
+    before_bgr: np.ndarray, after_bgr: np.ndarray
+) -> Tuple[np.ndarray, bool, Optional[np.ndarray]]:
     h, w = before_bgr.shape[:2]
     after_resized = cv2.resize(after_bgr, (w, h), interpolation=cv2.INTER_AREA)
     try:
@@ -56,37 +84,33 @@ def _try_align_after_to_before(before_bgr: np.ndarray, after_bgr: np.ndarray) ->
         kp1, des1 = orb.detectAndCompute(g1, None)
         kp2, des2 = orb.detectAndCompute(g2, None)
         if des1 is None or des2 is None or len(kp1) < 25 or len(kp2) < 25:
-            return after_resized, False
+            return after_resized, False, None
 
         matcher = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=True)
         matches = sorted(matcher.match(des1, des2), key=lambda m: m.distance)[:200]
         if len(matches) < 25:
-            return after_resized, False
+            return after_resized, False, None
 
         src_pts = np.float32([kp2[m.trainIdx].pt for m in matches]).reshape(-1, 1, 2)
         dst_pts = np.float32([kp1[m.queryIdx].pt for m in matches]).reshape(-1, 1, 2)
         H, inliers = cv2.findHomography(src_pts, dst_pts, cv2.RANSAC, 5.0)
         if H is None or inliers is None:
-            return after_resized, False
+            return after_resized, False, None
 
         inlier_ratio = float(inliers.sum()) / float(len(matches))
         det = float(np.linalg.det(H[:2, :2]))
         if inliers.sum() < 25 or inlier_ratio < 0.30 or not (0.5 <= abs(det) <= 2.0):
-            return after_resized, False
+            return after_resized, False, None
 
         warped = cv2.warpPerspective(after_resized, H, (w, h))
-        return warped, True
+        # Footprint mask prevents black warp borders from triggering false canopy-loss alerts
+        footprint = cv2.warpPerspective(np.full((h, w), 255, dtype=np.uint8), H, (w, h)) > 0
+        return warped, True, footprint
     except Exception:
-        return after_resized, False
+        return after_resized, False, None
 
 
-@router.post("/analyze")
-async def analyze_drone_image(
-    file: UploadFile = File(...),
-    exg_threshold: float = Form(0.08),
-    min_canopy_px: int = Form(120),
-):
-    raw = await file.read()
+def _run_analyze(raw: bytes, exg_threshold: float, min_canopy_px: int) -> dict:
     img = _decode_and_resize(raw)
     exif_gps = extract_exif_gps(raw)
 
@@ -127,25 +151,23 @@ async def analyze_drone_image(
     }
 
 
-@router.post("/compare")
-async def compare_drone_images(
-    before_file: UploadFile = File(...),
-    after_file: UploadFile = File(...),
-    exg_threshold: float = Form(0.08),
-):
-    before_raw = await before_file.read()
-    after_raw = await after_file.read()
-
+def _run_compare(before_raw: bytes, after_raw: bytes, exg_threshold: float) -> dict:
     before_img = _decode_and_resize(before_raw)
     after_img_raw = _decode_and_resize(after_raw)
-    after_img, aligned = _try_align_after_to_before(before_img, after_img_raw)
+    after_img, aligned, valid_overlap = _try_align_after_to_before(before_img, after_img_raw)
 
     _, _, before_mask = _compute_vegetation_indices(before_img, exg_threshold)
     _, _, after_mask = _compute_vegetation_indices(after_img, exg_threshold)
 
     b_bool = before_mask > 0
     a_bool = after_mask > 0
-    total_px = float(b_bool.size)
+
+    if aligned and valid_overlap is not None and np.count_nonzero(valid_overlap) > 0:
+        b_bool = b_bool & valid_overlap
+        a_bool = a_bool & valid_overlap
+        total_px = float(np.count_nonzero(valid_overlap))
+    else:
+        total_px = float(b_bool.size)
 
     before_pct = round((float(np.count_nonzero(b_bool)) / total_px) * 100.0, 2)
     after_pct = round((float(np.count_nonzero(a_bool)) / total_px) * 100.0, 2)
@@ -182,3 +204,36 @@ async def compare_drone_images(
         "aligned_with_orb": aligned,
         "diff_overlay_b64": _encode_jpeg_b64(diff_vis),
     }
+
+
+@router.post("/analyze")
+async def analyze_drone_image(
+    file: UploadFile = File(...),
+    exg_threshold: float = Form(0.08),
+    min_canopy_px: int = Form(120),
+):
+    raw = await _read_drone_upload_bounded(file)
+    async with _DRONE_SEMAPHORE:
+        try:
+            return await asyncio.to_thread(_run_analyze, raw, exg_threshold, min_canopy_px)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except RuntimeError as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.post("/compare")
+async def compare_drone_images(
+    before_file: UploadFile = File(...),
+    after_file: UploadFile = File(...),
+    exg_threshold: float = Form(0.08),
+):
+    before_raw = await _read_drone_upload_bounded(before_file)
+    after_raw = await _read_drone_upload_bounded(after_file)
+    async with _DRONE_SEMAPHORE:
+        try:
+            return await asyncio.to_thread(_run_compare, before_raw, after_raw, exg_threshold)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except RuntimeError as exc:
+            raise HTTPException(status_code=500, detail=str(exc))

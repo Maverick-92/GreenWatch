@@ -1,7 +1,8 @@
-import base64
+﻿import base64
 import io
 import json
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, Optional
 
@@ -14,22 +15,40 @@ try:
 except ImportError:
     pass
 
-PLANTNET_URL = "https://my-api.plantnet.org/v2/identify/all"
-GEMINI_MODEL = "gemini-3.8-flash"
-GEMINI_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
+PLANTNET_URL = "[https://my-api.plantnet.org/v2/identify/all](https://my-api.plantnet.org/v2/identify/all)"
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
+GEMINI_URL = f"[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/){GEMINI_MODEL}:generateContent"
 
 
 def _prepare_jpeg(raw_bytes: bytes, max_side: int = 1280) -> bytes:
     """Normalize any phone photo (PNG/WEBP/huge JPEG) into a fast ~1280px RGB JPEG."""
-    img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
-    w, h = img.size
-    longest = max(w, h)
-    if longest > max_side:
-        scale = max_side / float(longest)
-        img = img.resize((int(w * scale), int(h * scale)), Image.LANCZOS)
-    buf = io.BytesIO()
-    img.save(buf, format="JPEG", quality=88)
-    return buf.getvalue()
+    with Image.open(io.BytesIO(raw_bytes)) as img:
+        w, h = img.size
+        longest = max(w, h)
+        # Fast-path: cv_engine.py already downscales to <= 1024px RGB JPEG
+        if img.format == "JPEG" and img.mode == "RGB" and longest <= max_side:
+            return raw_bytes
+
+        rgb = img.convert("RGB")
+        if longest > max_side:
+            scale = max_side / float(longest)
+            rgb = rgb.resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.LANCZOS)
+        buf = io.BytesIO()
+        rgb.save(buf, format="JPEG", quality=88)
+        return buf.getvalue()
+
+
+def _parse_json_object(text: str) -> Dict[str, Any]:
+    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+    parsed = json.loads(cleaned)
+    if isinstance(parsed, list) and parsed and isinstance(parsed[0], dict):
+        return parsed[0]
+    if not isinstance(parsed, dict):
+        raise ValueError("Expected JSON object from Gemini")
+    return parsed
 
 
 def _call_plantnet(jpeg_bytes: bytes, api_key: str) -> Dict[str, Any]:
@@ -113,7 +132,7 @@ def _call_gemini(jpeg_bytes: bytes, api_key: str) -> Dict[str, Any]:
         resp.raise_for_status()
         data = resp.json()
         text = data["candidates"][0]["content"]["parts"][0]["text"]
-        parsed = json.loads(text)
+        parsed = _parse_json_object(text)
         return {
             "ok": True,
             "is_plant": bool(parsed.get("is_plant", True)),
@@ -133,7 +152,7 @@ def _same_genus(sci_a: Optional[str], sci_b: Optional[str]) -> bool:
 
 
 def identify_species(raw_bytes: bytes) -> Dict[str, Any]:
-    """Run Pl@ntNet v2 and Gemini 3.8 Flash in parallel and arbitrate the best match."""
+    """Run Pl@ntNet v2 and Gemini in parallel and arbitrate the best match."""
     pn_key = os.getenv("PLANTNET_API_KEY", "").strip()
     gm_key = os.getenv("GEMINI_API_KEY", "").strip()
 

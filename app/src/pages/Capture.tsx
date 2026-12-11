@@ -1,5 +1,6 @@
 import { type ChangeEvent, type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import exifr from 'exifr';
+import { compressPhoto } from '../lib/imageCompress';
 import { supabase } from '../lib/supabaseClient';
 import {
   type DriveRecord,
@@ -108,14 +109,15 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
     const picked = e.target.files?.[0];
     if (!picked) return;
 
-    setFile(picked);
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     setPreviewUrl(URL.createObjectURL(picked));
     setCoords(null);
     setLastCv(null);
     setLastAutoVerified(null);
-    setFeedback({ type: 'info', text: 'Inspecting EXIF GPS metadata...' });
+    setFeedback({ type: 'info', text: 'Inspecting EXIF GPS & optimizing photo for mobile upload...' });
 
+    // 1. Read EXIF GPS from the original file BEFORE canvas downscaling
+    let exifLocked = false;
     try {
       const gps = await exifr.gps(picked);
       if (gps?.latitude && gps?.longitude) {
@@ -124,14 +126,28 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
           lng: Number(gps.longitude.toFixed(6)),
           source: 'exif',
         });
-        setFeedback({ type: 'ok', text: 'Coordinates extracted from photo EXIF. Tap Verify & Log to identify species.' });
-        return;
+        exifLocked = true;
       }
     } catch {
-      // Fallback to live GPS
+      // Fallback to live GPS below
     }
 
-    setFeedback({ type: 'info', text: 'No EXIF GPS in file — acquiring live device GPS...' });
+    // 2. Downscale large camera photos to <= 1600px JPEG (~250-350 KB)
+    const { file: optimized, originalBytes, compressedBytes, wasCompressed } = await compressPhoto(picked);
+    setFile(optimized);
+    const sizeNote = wasCompressed
+      ? ` (optimized ${(originalBytes / 1024).toFixed(0)} KB → ${(compressedBytes / 1024).toFixed(0)} KB)`
+      : '';
+
+    if (exifLocked) {
+      setFeedback({
+        type: 'ok',
+        text: `Coordinates extracted from photo EXIF${sizeNote}. Tap Verify & Log to identify species.`,
+      });
+      return;
+    }
+
+    setFeedback({ type: 'info', text: `No EXIF GPS in file${sizeNote} — acquiring live device GPS...` });
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setCoords({

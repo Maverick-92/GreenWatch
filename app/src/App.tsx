@@ -10,6 +10,8 @@ import Survival from './pages/Survival';
 import ProfileSetup from './pages/ProfileSetup';
 import { App as CapApp } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
+import { SuperAdminOverlay } from './components/SuperAdminOverlay';
+import { getSavedLang, LANG_LABELS, type LangCode, saveLang, t } from './lib/i18n';
 
 type TabKey = 'home' | 'capture' | 'survival' | 'drone' | 'map' | 'cutting' | 'admin';
 type AppRole = 'public' | 'volunteer' | 'ngo_admin';
@@ -109,6 +111,13 @@ export default function App() {
   const [pendingCount, setPendingCount] = useState(0);
   const [syncing, setSyncing] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [lang, setLang] = useState<LangCode>(() => getSavedLang());
+  const [superAdminOpen, setSuperAdminOpen] = useState(false);
+
+  function handleLangChange(next: LangCode) {
+    setLang(next);
+    saveLang(next);
+  }
 
   const appRole: AppRole = useMemo(() => {
     if (!session) return 'public';
@@ -271,7 +280,7 @@ export default function App() {
                 onClick={() => setTab(key)}
               >
                 <NavIcon tab={key} />
-                <span>{TAB_META[key].label}</span>
+                <span>{t(lang, `tab.${key}`, TAB_META[key].label)}</span>
               </button>
             ))}
           </nav>
@@ -319,9 +328,60 @@ export default function App() {
 
       <div className="gw-content-wrap">
         <header className="gw-header">
-          <h1 className="gw-header-title">{TAB_META[tab].title}</h1>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <button
+              type="button"
+              onClick={() => setSuperAdminOpen(true)}
+              aria-label="Open GreenWatch Analytics Console"
+              title="GreenWatch"
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: 9,
+                background: '#1b4332',
+                border: '1px solid #2d6a4f',
+                padding: 0,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                boxShadow: '0 2px 6px rgba(27, 67, 50, 0.35)',
+                flexShrink: 0,
+              }}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                <path
+                  d="M7 17 C5 11, 9 5, 19 5 C19 15, 13 19, 7 17 Z"
+                  fill="#52b788"
+                  stroke="#d8f3dc"
+                  strokeWidth="1.6"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M4.5 19.5 C7.5 16.5, 11 13, 14.8 9.2"
+                  stroke="#f0fdf4"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </button>
+            <h1 className="gw-header-title">{t(lang, `title.${tab}`, TAB_META[tab].title)}</h1>
+          </div>
 
           <div className="gw-header-actions">
+            <div style={{ display: 'inline-flex', gap: 4 }}>
+              {(['en', 'kn', 'hi'] as LangCode[]).map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  className={`gw-btn sm ${lang === code ? 'primary' : ''}`}
+                  onClick={() => handleLangChange(code)}
+                >
+                  {LANG_LABELS[code]}
+                </button>
+              ))}
+            </div>
+
             <span className={`gw-badge ${isOnline ? 'online' : 'offline'}`}>
               <span className="gw-dot" />
               {isOnline ? 'Online' : 'Offline'}
@@ -427,10 +487,15 @@ export default function App() {
             onClick={() => setTab(key)}
           >
             <NavIcon tab={key} />
-            <span>{TAB_META[key].label}</span>
+            <span>{t(lang, `tab.${key}`, TAB_META[key].label)}</span>
           </button>
         ))}
       </nav>
+      <SuperAdminOverlay
+        open={superAdminOpen}
+        onClose={() => setSuperAdminOpen(false)}
+        supabase={supabase}
+      />
     </div>
   );
 }
