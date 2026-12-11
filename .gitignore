@@ -6,3 +6,5 @@ __pycache__/
 *.pyc
 app/android/app/build/
 app/android/.gradle/
+
+Greenwatch_docs/
