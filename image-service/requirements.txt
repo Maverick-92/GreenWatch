@@ -4,10 +4,7 @@ python-multipart>=0.0.20
 opencv-python-headless>=4.10.0
 numpy>=2.1.0
 pillow>=11.0.0
-<<<<<<< HEAD
 requests>=2.31.0
 python-dotenv
-=======
 earthengine-api>=1.0.0
 cachetools>=5.5.0
->>>>>>> origin/feat/satellite-map
