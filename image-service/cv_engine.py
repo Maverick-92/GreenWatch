@@ -1,4 +1,4 @@
-import asyncio
+﻿import asyncio
 import io
 import json
 import math
@@ -16,6 +16,10 @@ router = APIRouter(tags=["CV Anti-Fraud"])
 BLUR_THRESHOLD = 100.0
 DUPLICATE_MAX_BITS = 8
 MIN_FOLIAGE_PCT = 3.5
+
+MAX_UPLOAD_BYTES = 12 * 1024 * 1024  # 12 MB hard limit for Render 512 MB RAM safety
+AI_MAX_DIM = 1024
+_CV_SEMAPHORE = asyncio.Semaphore(2)  # Cap concurrent full-frame decodes in RAM
 
 
 def compute_blur_score(img_bgr: np.ndarray) -> float:
@@ -108,18 +112,48 @@ def extract_exif_gps(raw_bytes: bytes) -> dict:
     return result
 
 
-@router.post("/verify-photo")
-async def verify_photo(
-    file: UploadFile = File(...),
-    existing_hashes: str = Form("[]"),
-    drive_lat: Optional[float] = Form(None),
-    drive_lng: Optional[float] = Form(None),
-    geofence_radius_m: float = Form(500.0),
-):
-    raw = await file.read()
+async def _read_upload_bounded(file: UploadFile, max_bytes: Optional[int] = None) -> bytes:
+    if max_bytes is None:
+        max_bytes = MAX_UPLOAD_BYTES
+    chunks = []
+    total = 0
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Image exceeds {max_bytes // (1024 * 1024)} MB limit.",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _encode_ai_jpeg(img_bgr: np.ndarray, max_dim: int = AI_MAX_DIM) -> bytes:
+    h, w = img_bgr.shape[:2]
+    largest = max(h, w)
+    if largest > max_dim:
+        scale = max_dim / float(largest)
+        resized = cv2.resize(
+            img_bgr,
+            (max(1, int(w * scale)), max(1, int(h * scale))),
+            interpolation=cv2.INTER_AREA,
+        )
+    else:
+        resized = img_bgr
+    ok, buf = cv2.imencode(".jpg", resized, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+    if not ok:
+        raise ValueError("Failed to encode JPEG for species engine")
+    return buf.tobytes()
+
+
+def _run_local_cv(raw: bytes, stored_hashes: list, drive_lat: Optional[float], drive_lng: Optional[float], geofence_radius_m: float) -> dict:
+    """Decode once in worker thread, extract all features, then release full-res arrays."""
     img = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
     if img is None:
-        raise HTTPException(status_code=400, detail="Invalid image file")
+        raise ValueError("Invalid image file")
 
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     blur_score = round(compute_blur_score(img), 2)
@@ -132,16 +166,16 @@ async def verify_photo(
     photo_dhash = compute_dhash(gray)
     exif_gps = extract_exif_gps(raw)
 
-    try:
-        stored = json.loads(existing_hashes)
-    except json.JSONDecodeError:
-        stored = []
-
     min_distance = 64
     is_duplicate = False
-    for h in stored:
+    valid_hash_count = 0
+    for h in stored_hashes:
         if isinstance(h, str) and len(h) == 16:
-            dist = hamming_distance(photo_phash, h)
+            try:
+                dist = hamming_distance(photo_phash, h)
+            except ValueError:
+                continue
+            valid_hash_count += 1
             if dist < min_distance:
                 min_distance = dist
             if dist <= DUPLICATE_MAX_BITS:
@@ -153,8 +187,62 @@ async def verify_photo(
         distance_from_drive_m = haversine_m(exif_gps["lat"], exif_gps["lng"], drive_lat, drive_lng)
         out_of_drive_zone = distance_from_drive_m > geofence_radius_m
 
+    ai_jpeg = None
+    if not is_blurry and has_foliage:
+        ai_jpeg = _encode_ai_jpeg(img)
+
+    return {
+        "blur_score": blur_score,
+        "is_blurry": is_blurry,
+        "foliage_pct": foliage_pct,
+        "has_foliage": has_foliage,
+        "photo_phash": photo_phash,
+        "photo_dhash": photo_dhash,
+        "exif_gps": exif_gps,
+        "is_duplicate": is_duplicate,
+        "closest_bit_distance": min_distance if valid_hash_count else None,
+        "distance_from_drive_m": distance_from_drive_m,
+        "out_of_drive_zone": out_of_drive_zone,
+        "ai_jpeg": ai_jpeg,
+    }
+
+
+@router.post("/verify-photo")
+async def verify_photo(
+    file: UploadFile = File(...),
+    existing_hashes: str = Form("[]"),
+    drive_lat: Optional[float] = Form(None),
+    drive_lng: Optional[float] = Form(None),
+    geofence_radius_m: float = Form(500.0),
+):
+    raw = await _read_upload_bounded(file)
+
+    try:
+        stored = json.loads(existing_hashes)
+        if not isinstance(stored, list):
+            stored = []
+    except json.JSONDecodeError:
+        stored = []
+
+    async with _CV_SEMAPHORE:
+        try:
+            local = await asyncio.to_thread(
+                _run_local_cv,
+                raw,
+                stored,
+                drive_lat,
+                drive_lng,
+                geofence_radius_m,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    # Release original multi-MB upload bytes before waiting on external AI APIs
+    del raw
+    ai_jpeg = local.pop("ai_jpeg")
+
     # Gate 2: Only call Pl@ntNet + Gemini if sharpness & OpenCV foliage gate pass
-    if is_blurry:
+    if local["is_blurry"]:
         species_info = {
             "is_plant": False,
             "species_common": None,
@@ -162,9 +250,9 @@ async def verify_photo(
             "species_confidence": 0.0,
             "species_source": "skipped_blur",
             "needs_species_review": False,
-            "rejection_reason": f"Photo is too blurry (sharpness {blur_score} < {BLUR_THRESHOLD}). Hold steady and retake.",
+            "rejection_reason": f"Photo is too blurry (sharpness {local['blur_score']} < {BLUR_THRESHOLD}). Hold steady and retake.",
         }
-    elif not has_foliage:
+    elif not local["has_foliage"]:
         species_info = {
             "is_plant": False,
             "species_common": None,
@@ -172,24 +260,24 @@ async def verify_photo(
             "species_confidence": 0.0,
             "species_source": "opencv_foliage_gate",
             "needs_species_review": False,
-            "rejection_reason": f"No plant foliage detected ({foliage_pct}% green). Point camera clearly at the sapling.",
+            "rejection_reason": f"No plant foliage detected ({local['foliage_pct']}% green). Point camera clearly at the sapling.",
         }
     else:
-        species_info = await asyncio.to_thread(identify_species, raw)
+        species_info = await asyncio.to_thread(identify_species, ai_jpeg)
 
     is_plant = bool(species_info.get("is_plant", False))
     rejection_reason = species_info.get("rejection_reason")
 
-    if is_blurry:
+    if local["is_blurry"]:
         verdict = "REJECT_BLUR"
         verification_status = "rejected"
     elif not is_plant:
         verdict = "REJECT_NO_PLANT"
         verification_status = "rejected"
-    elif is_duplicate:
+    elif local["is_duplicate"]:
         verdict = "FLAG_DUPLICATE"
         verification_status = "needs_review"
-    elif out_of_drive_zone:
+    elif local["out_of_drive_zone"]:
         verdict = "FLAG_GEOFENCE"
         verification_status = "needs_review"
     elif species_info.get("needs_species_review"):
@@ -203,19 +291,19 @@ async def verify_photo(
         "verdict": verdict,
         "verification_status": verification_status,
         "rejection_reason": rejection_reason,
-        "image_phash": photo_phash,
-        "image_dhash": photo_dhash,
-        "blur_score": blur_score,
-        "is_blurry": is_blurry,
-        "foliage_pct": foliage_pct,
+        "image_phash": local["photo_phash"],
+        "image_dhash": local["photo_dhash"],
+        "blur_score": local["blur_score"],
+        "is_blurry": local["is_blurry"],
+        "foliage_pct": local["foliage_pct"],
         "is_plant": is_plant,
         "species_common": species_info.get("species_common"),
         "species_scientific": species_info.get("species_scientific"),
         "species_confidence": species_info.get("species_confidence", 0.0),
         "species_source": species_info.get("species_source"),
-        "is_duplicate": is_duplicate,
-        "closest_bit_distance": min_distance if stored else None,
-        "exif_gps": exif_gps,
-        "distance_from_drive_m": distance_from_drive_m,
-        "out_of_drive_zone": out_of_drive_zone,
+        "is_duplicate": local["is_duplicate"],
+        "closest_bit_distance": local["closest_bit_distance"],
+        "exif_gps": local["exif_gps"],
+        "distance_from_drive_m": local["distance_from_drive_m"],
+        "out_of_drive_zone": local["out_of_drive_zone"],
     }
