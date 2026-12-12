@@ -15,9 +15,9 @@ try:
 except ImportError:
     pass
 
-PLANTNET_URL = "[https://my-api.plantnet.org/v2/identify/all](https://my-api.plantnet.org/v2/identify/all)"
+PLANTNET_URL = "https://my-api.plantnet.org/v2/identify/all"
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
-GEMINI_URL = f"[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/){GEMINI_MODEL}:generateContent"
+GEMINI_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
 
 
 def _prepare_jpeg(raw_bytes: bytes, max_side: int = 1280) -> bytes:
@@ -60,7 +60,7 @@ def _call_plantnet(jpeg_bytes: bytes, api_key: str) -> Dict[str, Any]:
             params={"api-key": api_key, "lang": "en", "nb-results": 3},
             files=[("images", ("sapling.jpg", jpeg_bytes, "image/jpeg"))],
             data={"organs": "auto"},
-            timeout=12,
+            timeout=18,
         )
         if resp.status_code == 404:
             return {"ok": True, "is_plant": False, "score": 0.0, "reason": "not_recognized"}
@@ -127,7 +127,7 @@ def _call_gemini(jpeg_bytes: bytes, api_key: str) -> Dict[str, Any]:
             GEMINI_URL,
             headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
             json=payload,
-            timeout=12,
+            timeout=18,
         )
         resp.raise_for_status()
         data = resp.json()
