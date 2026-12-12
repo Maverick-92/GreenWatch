@@ -36,13 +36,16 @@ interface CuttingRow {
   created_at?: string | null;
 }
 
+const HTML_ESCAPES: Record<string, string> = {
+  '&': '\u0026amp;',
+  '<': '\u0026lt;',
+  '>': '\u0026gt;',
+  '"': '\u0026quot;',
+  "'": '\u0026#39;',
+};
+
 function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&')
-    .replace(/</g, '<')
-    .replace(/>/g, '>')
-    .replace(/"/g, '"')
-    .replace(/'/g, ''');
+  return value.replace(/[&<>"']/g, (ch) => HTML_ESCAPES[ch] || ch);
 }
 
 function safeThumbHtml(photoUrl?: string | null, alt = 'Photo'): string {

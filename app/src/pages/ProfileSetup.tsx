@@ -1,5 +1,6 @@
 import { type FormEvent, useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
+import { t, useLang } from '../lib/i18n';
 
 interface ProfileSetupProps {
     userId: string;
@@ -8,6 +9,7 @@ interface ProfileSetupProps {
 }
 
 export default function ProfileSetup({ userId, defaultName, onDone }: ProfileSetupProps) {
+    const lang = useLang();
     const [name, setName] = useState(defaultName);
     const [role, setRole] = useState<'volunteer' | 'ngo_admin'>('volunteer');
     const [orgOrUsn, setOrgOrUsn] = useState('');
@@ -38,38 +40,38 @@ export default function ProfileSetup({ userId, defaultName, onDone }: ProfileSet
         <div className="gw-auth-wrap">
             <div className="gw-auth-card">
                 <div style={{ fontFamily: 'var(--display)', fontWeight: 800, fontSize: 18, marginBottom: 4 }}>
-                    Finish Your Profile
+                    {t(lang, 'profile.title')}
                 </div>
                 <div style={{ fontSize: 13, color: 'var(--ink-secondary)', marginBottom: 18 }}>
-                    One-time setup so GreenWatch unlocks the right tabs for you.
+                    {t(lang, 'profile.sub')}
                 </div>
 
                 <form onSubmit={handleSave}>
                     <div className="gw-field">
-                        <label className="gw-label">Full Name</label>
+                        <label className="gw-label">{t(lang, 'auth.full_name')}</label>
                         <input className="gw-input" required value={name} onChange={(e) => setName(e.target.value)} />
                     </div>
 
                     <div className="gw-field">
-                        <label className="gw-label">Role</label>
+                        <label className="gw-label">{t(lang, 'auth.role')}</label>
                         <select className="gw-select" value={role} onChange={(e) => setRole(e.target.value as 'volunteer' | 'ngo_admin')}>
-                            <option value="volunteer">Volunteer / Student (NSS / AICTE)</option>
-                            <option value="ngo_admin">NGO / Faculty Admin</option>
+                            <option value="volunteer">{t(lang, 'auth.role_volunteer')}</option>
+                            <option value="ngo_admin">{t(lang, 'auth.role_admin')}</option>
                         </select>
                     </div>
 
                     <div className="gw-field">
-                        <label className="gw-label">USN or Organization</label>
+                        <label className="gw-label">{t(lang, 'auth.org_label')}</label>
                         <input
                             className="gw-input"
                             value={orgOrUsn}
                             onChange={(e) => setOrgOrUsn(e.target.value)}
-                            placeholder="e.g. 1RN25CI136 or RNSIT NSS"
+                            placeholder={t(lang, 'auth.org_placeholder')}
                         />
                     </div>
 
                     <button className="gw-btn primary full" type="submit" disabled={saving}>
-                        {saving ? 'Saving...' : 'Save & Continue'}
+                        {saving ? t(lang, 'profile.saving') : t(lang, 'profile.save_continue')}
                     </button>
                 </form>
 

@@ -1,7 +1,8 @@
 import { type FormEvent, useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
-import { Capacitor } from '@capacitor/core'; // <-- NEW (1/3)
-import { Browser } from '@capacitor/browser';  // <-- NEW (1/3)
+import { Capacitor } from '@capacitor/core';
+import { Browser } from '@capacitor/browser';
+import { t, useLang } from '../lib/i18n';
 
 interface AuthProps {
   initialMode?: 'login' | 'signup';
@@ -16,6 +17,7 @@ export default function Auth({
   onAuthSuccess,
   onCancel,
 }: AuthProps) {
+  const lang = useLang();
   const [mode, setMode] = useState<'login' | 'signup'>(initialMode);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -50,7 +52,7 @@ export default function Auth({
         } else {
           setMessage({
             type: 'ok',
-            text: 'Account created. Sign in now.',
+            text: t(lang, 'auth.account_created'),
           });
           setMode('login');
         }
@@ -69,7 +71,6 @@ export default function Auth({
     }
   }
 
-  // <-- NEW (2/3): Google OAuth for both Web and Android APK
   async function handleGoogleLogin() {
     setLoading(true);
     setMessage(null);
@@ -112,18 +113,17 @@ export default function Auth({
             </div>
             <div>
               <div style={{ fontFamily: 'var(--display)', fontWeight: 800, fontSize: 18 }}>GreenWatch</div>
-              <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>Volunteer & Coordinator Access</div>
+              <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>{t(lang, 'auth.subtitle')}</div>
             </div>
           </div>
 
           {onCancel && (
             <button type="button" className="gw-btn sm secondary" onClick={onCancel}>
-              Back
+              {t(lang, 'auth.back')}
             </button>
           )}
         </div>
 
-        {/* <-- NEW (3/3): Continue with Google button */}
         <button
           type="button"
           className="gw-btn secondary full"
@@ -137,11 +137,11 @@ export default function Auth({
             <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z" />
             <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
           </svg>
-          Continue with Google
+          {t(lang, 'auth.google')}
         </button>
 
         <div style={{ textAlign: 'center', fontSize: 12, color: 'var(--ink-tertiary)', marginBottom: 14 }}>
-          or use email & password
+          {t(lang, 'auth.or_email')}
         </div>
 
         <div className="gw-segmented">
@@ -150,14 +150,14 @@ export default function Auth({
             className={`gw-seg-btn ${mode === 'login' ? 'active' : ''}`}
             onClick={() => setMode('login')}
           >
-            Sign In
+            {t(lang, 'auth.sign_in')}
           </button>
           <button
             type="button"
             className={`gw-seg-btn ${mode === 'signup' ? 'active' : ''}`}
             onClick={() => setMode('signup')}
           >
-            Register
+            {t(lang, 'auth.register')}
           </button>
         </div>
 
@@ -165,40 +165,40 @@ export default function Auth({
           {mode === 'signup' && (
             <>
               <div className="gw-field">
-                <label className="gw-label">Full Name</label>
+                <label className="gw-label">{t(lang, 'auth.full_name')}</label>
                 <input
                   className="gw-input"
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="Enter your name"
+                  placeholder={t(lang, 'auth.name_placeholder')}
                 />
               </div>
               <div className="gw-field">
-                <label className="gw-label">Role</label>
+                <label className="gw-label">{t(lang, 'auth.role')}</label>
                 <select
                   className="gw-select"
                   value={role}
                   onChange={(e) => setRole(e.target.value as 'volunteer' | 'ngo_admin')}
                 >
-                  <option value="volunteer">Volunteer / Student (NSS / AICTE)</option>
-                  <option value="ngo_admin">NGO / Faculty Admin</option>
+                  <option value="volunteer">{t(lang, 'auth.role_volunteer')}</option>
+                  <option value="ngo_admin">{t(lang, 'auth.role_admin')}</option>
                 </select>
               </div>
               <div className="gw-field">
-                <label className="gw-label">USN or Organization (optional)</label>
+                <label className="gw-label">{t(lang, 'auth.org_optional')}</label>
                 <input
                   className="gw-input"
                   value={orgOrUsn}
                   onChange={(e) => setOrgOrUsn(e.target.value)}
-                  placeholder="e.g. 1RN25CI136 or RNSIT NSS"
+                  placeholder={t(lang, 'auth.org_placeholder')}
                 />
               </div>
             </>
           )}
 
           <div className="gw-field">
-            <label className="gw-label">Email</label>
+            <label className="gw-label">{t(lang, 'auth.email')}</label>
             <input
               className="gw-input"
               type="email"
@@ -210,7 +210,7 @@ export default function Auth({
           </div>
 
           <div className="gw-field">
-            <label className="gw-label">Password</label>
+            <label className="gw-label">{t(lang, 'auth.password')}</label>
             <input
               className="gw-input"
               type="password"
@@ -218,12 +218,12 @@ export default function Auth({
               minLength={6}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Minimum 6 characters"
+              placeholder={t(lang, 'auth.password_placeholder')}
             />
           </div>
 
           <button className="gw-btn primary full" type="submit" disabled={loading}>
-            {loading ? 'Authenticating...' : mode === 'signup' ? 'Create Account' : 'Sign In'}
+            {loading ? t(lang, 'auth.authenticating') : mode === 'signup' ? t(lang, 'auth.create_account') : t(lang, 'auth.sign_in')}
           </button>
         </form>
 
