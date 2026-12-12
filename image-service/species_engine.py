@@ -119,7 +119,6 @@ def _call_gemini(jpeg_bytes: bytes, api_key: str) -> Dict[str, Any]:
         ],
         "generationConfig": {
             "responseMimeType": "application/json",
-            "temperature": 0.1,
         },
     }
     try:

@@ -34,6 +34,7 @@ function formatEngineSource(source?: string | null): string {
 
 export default function Capture({ userId, onQueueChange }: CaptureProps) {
   const lang = useLang();
+  const [lastSnapshot, setLastSnapshot] = useState<{ lat: number; lng: number; distanceM: number | null; source: string } | null>(null);
   const [drives, setDrives] = useState<DriveRecord[]>([]);
   const [driveId, setDriveId] = useState<string>('');
   const [file, setFile] = useState<File | null>(null);
@@ -200,28 +201,36 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
       return;
     }
 
+    const snapCoords = { lat: coords.lat, lng: coords.lng, source: coords.source };
+    const snapDist = geofenceDistance;
+
     setBusy(true);
+    setFeedback(null);
+    setLastCv(null);
     try {
       if (!navigator.onLine) {
         await saveToOfflineQueue('Offline mode:');
         return;
       }
 
-      setFeedback({
-        type: 'info',
-        text: t(lang, 'capture.msg_running'),
-      });
       const result = await submitSaplingOnline({
         userId,
         driveId: selectedDrive ? selectedDrive.id : null,
         driveLat: selectedDrive?.lat ?? null,
         driveLng: selectedDrive?.lng ?? null,
         geofenceRadiusM: selectedDrive?.geofence_radius_m ?? 500,
-        lat: coords.lat,
-        lng: coords.lng,
-        locationSource: coords.source,
+        lat: snapCoords.lat,
+        lng: snapCoords.lng,
+        locationSource: snapCoords.source,
         photoBlob: file,
         photoName: file.name,
+      });
+
+      setLastSnapshot({
+        lat: snapCoords.lat,
+        lng: snapCoords.lng,
+        distanceM: result.distanceM !== undefined && result.distanceM !== null ? result.distanceM : snapDist,
+        source: snapCoords.source,
       });
 
       if (result.cv) {
@@ -266,7 +275,23 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
   }, [lastCv, lastAutoVerified, coords, isOutOfZone, lang]);
 
   return (
-    <div className="gw-grid-2">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <style>{`
+        @keyframes gwOrbitSpin {
+          0% { transform: perspective(360px) rotateX(26deg) rotateY(0deg) rotateZ(0deg) scale(0.94); }
+          50% { transform: perspective(360px) rotateX(-26deg) rotateY(180deg) rotateZ(90deg) scale(1.08); }
+          100% { transform: perspective(360px) rotateX(26deg) rotateY(360deg) rotateZ(180deg) scale(0.94); }
+        }
+        @keyframes gwGlowPulse {
+          0%, 100% { opacity: 0.45; transform: scale(0.9); }
+          50% { opacity: 0.95; transform: scale(1.14); }
+        }
+        @keyframes gwTextShimmer {
+          0%, 100% { opacity: 0.55; }
+          50% { opacity: 1; }
+        }
+      `}</style>
+
       <div className="gw-card">
         <div className="gw-card-head">
           <div>
@@ -346,7 +371,7 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
                 <div className="gw-preview-overlay">
                   <span>
                     {coords
-                      ? `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)} · ${coords.source === 'exif' ? 'EXIF' : 'LIVE'}`
+                      ? `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)} ? ${coords.source === 'exif' ? 'EXIF' : 'LIVE'}`
                       : t(lang, 'capture.locking_gps')}
                   </span>
                   <button
@@ -371,18 +396,67 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
 
           <button className="gw-btn primary full" type="submit" disabled={busy || !file || !coords}>
             {busy
-              ? t(lang, 'capture.verifying')
+              ? t(lang, 'capture.thinking_title')
               : navigator.onLine
                 ? t(lang, 'cta.verify_log')
                 : t(lang, 'cta.queue_offline')}
           </button>
         </form>
 
-        {feedback && <div className={`gw-alert ${feedback.type}`}>{feedback.text}</div>}
+        {!busy && feedback && <div className={`gw-alert ${feedback.type}`}>{feedback.text}</div>}
       </div>
 
-      {/* Right / Below Card: Live Verification Telemetry & Offline Queue */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {/* 3D Thinking Loader shown ONLY while verifying */}
+      {busy && (
+        <div
+          className="gw-card"
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '40px 20px',
+            textAlign: 'center',
+            background: 'linear-gradient(145deg, #f4fbf7 0%, #e7f5ee 100%)',
+          }}
+        >
+          <div style={{ position: 'relative', width: 70, height: 70, display: 'grid', placeItems: 'center', marginBottom: 14 }}>
+            <div
+              style={{
+                position: 'absolute',
+                inset: 6,
+                borderRadius: '50%',
+                background: 'radial-gradient(circle, rgba(82,183,136,0.44) 0%, rgba(27,67,50,0) 72%)',
+                animation: 'gwGlowPulse 1.8s ease-in-out infinite',
+              }}
+            />
+            <svg
+              width="54"
+              height="54"
+              viewBox="0 0 64 64"
+              fill="none"
+              style={{ animation: 'gwOrbitSpin 2.5s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite' }}
+            >
+              <g stroke="#1b4332" strokeWidth="4.2" strokeLinecap="round">
+                <line x1="32" y1="7" x2="32" y2="57" />
+                <line x1="7" y1="32" x2="57" y2="32" />
+                <line x1="14.3" y1="14.3" x2="49.7" y2="49.7" stroke="#2d6a4f" />
+                <line x1="49.7" y1="14.3" x2="14.3" y2="49.7" stroke="#40916c" />
+              </g>
+              <circle cx="32" cy="32" r="6" fill="#52b788" />
+            </svg>
+          </div>
+          <div style={{ fontSize: 16.5, fontWeight: 700, color: '#1b4332', letterSpacing: 0.2, animation: 'gwTextShimmer 1.6s ease-in-out infinite' }}>
+            {t(lang, 'capture.thinking_title')}
+          </div>
+          <div style={{ fontSize: 12.5, color: 'var(--ink-tertiary)', marginTop: 4 }}>
+            {t(lang, 'capture.thinking_sub')}
+          </div>
+        </div>
+      )}
+
+      {/* Verification Telemetry shown ONLY after verification finishes */}
+      {!busy && lastCv && (
         <div className="gw-card">
           <div className="gw-card-head" style={{ marginBottom: 12 }}>
             <h3 className="gw-card-title">{t(lang, 'capture.telemetry_title')}</h3>
@@ -393,13 +467,11 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
             <div className="gw-metric">
               <div className="gw-metric-k">{t(lang, 'capture.species_label')}</div>
               <div className="gw-metric-v">
-                {lastCv
-                  ? lastCv.is_plant === false
-                    ? t(lang, 'capture.not_plant')
-                    : lastCv.species_common || t(lang, 'capture.unidentified')
-                  : t(lang, 'capture.awaiting_scan')}
+                {lastCv.is_plant === false
+                  ? t(lang, 'capture.not_plant')
+                  : lastCv.species_common || t(lang, 'capture.unidentified')}
               </div>
-              {lastCv?.species_scientific && (
+              {lastCv.species_scientific && (
                 <div style={{ fontSize: 11, fontStyle: 'italic', color: 'var(--ink-tertiary)', marginTop: 2 }}>
                   {lastCv.species_scientific}
                 </div>
@@ -409,13 +481,11 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
             <div className="gw-metric">
               <div className="gw-metric-k">{t(lang, 'capture.ai_confidence')}</div>
               <div className="gw-metric-v">
-                {lastCv
-                  ? lastCv.species_confidence
-                    ? `${Math.round(lastCv.species_confidence * 100)}%`
-                    : '--'
+                {lastCv.species_confidence
+                  ? `${Math.round(lastCv.species_confidence * 100)}%`
                   : '--'}
               </div>
-              {lastCv?.species_source && (
+              {lastCv.species_source && (
                 <div style={{ fontSize: 11, color: 'var(--ink-tertiary)', marginTop: 2 }}>
                   {formatEngineSource(lastCv.species_source)}
                 </div>
@@ -423,85 +493,74 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
             </div>
 
             <div className="gw-metric">
-              <div className="gw-metric-k">{t(lang, 'capture.foliage')}</div>
-              <div className="gw-metric-v">
-                {lastCv?.foliage_pct !== undefined ? `${lastCv.foliage_pct}%` : '--'}
-              </div>
-            </div>
-
-            <div className="gw-metric">
               <div className="gw-metric-k">{t(lang, 'capture.sharpness')}</div>
               <div className="gw-metric-v">
-                {lastCv
-                  ? `${lastCv.blur_score} (${lastCv.is_blurry ? t(lang, 'capture.blurry') : t(lang, 'capture.sharp')})`
-                  : '--'}
-              </div>
-            </div>
-
-            <div className="gw-metric">
-              <div className="gw-metric-k">{t(lang, 'capture.coordinates')}</div>
-              <div className="gw-metric-v">
-                {coords ? `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}` : t(lang, 'capture.awaiting_photo')}
+                {lastCv.blur_score} ({lastCv.is_blurry ? t(lang, 'capture.blurry') : t(lang, 'capture.sharp')})
               </div>
             </div>
 
             <div className="gw-metric">
               <div className="gw-metric-k">{t(lang, 'capture.drive_distance')}</div>
               <div className="gw-metric-v">
-                {geofenceDistance !== null
-                  ? `${geofenceDistance} m`
-                  : lastCv?.distance_from_drive_m !== null && lastCv?.distance_from_drive_m !== undefined
+                {lastSnapshot?.distanceM !== null && lastSnapshot?.distanceM !== undefined
+                  ? `${Math.round(lastSnapshot.distanceM)} m`
+                  : lastCv.distance_from_drive_m !== null && lastCv.distance_from_drive_m !== undefined
                     ? `${Math.round(lastCv.distance_from_drive_m)} m`
+                    : t(lang, 'capture.no_drive_linked')}
+              </div>
+            </div>
+
+            <div className="gw-metric">
+              <div className="gw-metric-k">{t(lang, 'capture.coordinates')}</div>
+              <div className="gw-metric-v">
+                {lastSnapshot
+                  ? `${lastSnapshot.lat.toFixed(5)}, ${lastSnapshot.lng.toFixed(5)}`
+                  : coords
+                    ? `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`
                     : '--'}
               </div>
             </div>
-          </div>
 
-          {lastCv && (
-            <div style={{ marginTop: 10, fontSize: 11.5, color: 'var(--ink-secondary)' }}>
-              64-bit pHash: <span className="gw-mono">{lastCv.image_phash}</span> · {t(lang, 'capture.verdict')}:{' '}
-              <strong>{lastCv.verdict}</strong>
+            <div className="gw-metric">
+              <div className="gw-metric-k">{t(lang, 'capture.verdict')}</div>
+              <div className="gw-metric-v">{lastCv.verdict}</div>
             </div>
-          )}
+          </div>
         </div>
+      )}
 
+      {/* Offline Outbox only shows if there are actually pending offline items */}
+      {queued.length > 0 && (
         <div className="gw-card">
           <div className="gw-card-head" style={{ marginBottom: 10 }}>
             <h3 className="gw-card-title">{t(lang, 'label.outbox')}</h3>
-            <span className={`gw-badge ${queued.length > 0 ? 'warn' : 'neutral'}`}>
+            <span className="gw-badge warn">
               {queued.length} {t(lang, 'capture.pending_suffix')}
             </span>
           </div>
-
-          {queued.length === 0 ? (
-            <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-tertiary)' }}>
-              {t(lang, 'capture.outbox_empty')}
-            </p>
-          ) : (
-            queued.map((q) => (
-              <div
-                key={q.client_id}
-                style={{
-                  padding: '8px 0',
-                  borderTop: '1px solid var(--border)',
-                  fontSize: 12.5,
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  gap: 8,
-                }}
-              >
-                <div>
-                  <div style={{ fontWeight: 600 }}>{q.species}</div>
-                  <div className="gw-mono" style={{ fontSize: 11, color: 'var(--ink-tertiary)' }}>
-                    {q.lat.toFixed(5)}, {q.lng.toFixed(5)}
-                  </div>
+          {queued.map((q) => (
+            <div
+              key={q.client_id}
+              style={{
+                padding: '8px 0',
+                borderTop: '1px solid var(--border)',
+                fontSize: 12.5,
+                display: 'flex',
+                justifyContent: 'space-between',
+                gap: 8,
+              }}
+            >
+              <div>
+                <div style={{ fontWeight: 600 }}>{q.species}</div>
+                <div className="gw-mono" style={{ fontSize: 11, color: 'var(--ink-tertiary)' }}>
+                  {q.lat.toFixed(5)}, {q.lng.toFixed(5)}
                 </div>
-                <span className="gw-badge warn">{q.location_source}</span>
               </div>
-            ))
-          )}
+              <span className="gw-badge warn">{q.location_source}</span>
+            </div>
+          ))}
         </div>
-      </div>
+      )}
     </div>
   );
 }
