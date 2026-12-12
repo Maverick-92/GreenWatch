@@ -116,7 +116,7 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
     setCoords(null);
     setLastCv(null);
     setLastAutoVerified(null);
-    setFeedback({ type: 'info', text: 'Inspecting EXIF GPS & optimizing photo for mobile upload...' });
+    setFeedback({ type: 'info', text: t(lang, 'capture.msg_inspecting') });
 
     // 1. Read EXIF GPS from the original file BEFORE canvas downscaling
     let exifLocked = false;
@@ -138,13 +138,13 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
     const { file: optimized, originalBytes, compressedBytes, wasCompressed } = await compressPhoto(picked);
     setFile(optimized);
     const sizeNote = wasCompressed
-      ? ` (optimized ${(originalBytes / 1024).toFixed(0)} KB → ${(compressedBytes / 1024).toFixed(0)} KB)`
+      ? ` (${(originalBytes / 1024).toFixed(0)} KB -> ${(compressedBytes / 1024).toFixed(0)} KB)`
       : '';
 
     if (exifLocked) {
       setFeedback({
         type: 'ok',
-        text: `Coordinates extracted from photo EXIF${sizeNote}. Tap Verify & Log to identify species.`,
+        text: `Coordinates extracted from photo EXIF${sizeNote}.`,
       });
       return;
     }
@@ -157,12 +157,12 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
           lng: Number(pos.coords.longitude.toFixed(6)),
           source: 'live_gps',
         });
-        setFeedback({ type: 'ok', text: 'Live device GPS locked. Tap Verify & Log to identify species.' });
+        setFeedback({ type: 'ok', text: t(lang, 'capture.msg_gps_locked') });
       },
       () => {
         setFeedback({
           type: 'danger',
-          text: 'Location access denied. Allow GPS in phone settings and retry.',
+          text: t(lang, 'capture.msg_gps_denied'),
         });
       },
       { enableHighAccuracy: true, timeout: 10000 }
@@ -196,7 +196,7 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!file || !coords) {
-      setFeedback({ type: 'warn', text: 'Add a sapling photo and wait for GPS lock first.' });
+      setFeedback({ type: 'warn', text: t(lang, 'capture.msg_need_photo') });
       return;
     }
 
@@ -209,7 +209,7 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
 
       setFeedback({
         type: 'info',
-        text: 'Running sharpness, ExG foliage check, pHash scan & dual AI species ID...',
+        text: t(lang, 'capture.msg_running'),
       });
       const result = await submitSaplingOnline({
         userId,
@@ -250,52 +250,50 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
   const statusBadge = useMemo(() => {
     if (lastCv) {
       if (lastCv.verification_status === 'rejected' || lastCv.is_blurry || lastCv.is_plant === false) {
-        return { cls: 'warn', label: 'Rejected' };
+        return { cls: 'warn', label: t(lang, 'capture.badge_rejected') };
       }
       if (lastAutoVerified) {
-        return { cls: 'ok', label: 'Auto-Verified' };
+        return { cls: 'ok', label: t(lang, 'capture.badge_verified') };
       }
-      return { cls: 'warn', label: 'Admin Review' };
+      return { cls: 'warn', label: t(lang, 'capture.badge_review') };
     }
     if (coords) {
       return isOutOfZone
-        ? { cls: 'warn', label: 'Out of Zone' }
-        : { cls: 'ok', label: 'GPS Ready' };
+        ? { cls: 'warn', label: t(lang, 'capture.badge_out_zone') }
+        : { cls: 'ok', label: t(lang, 'capture.badge_gps_ready') };
     }
     return null;
-  }, [lastCv, lastAutoVerified, coords, isOutOfZone]);
+  }, [lastCv, lastAutoVerified, coords, isOutOfZone, lang]);
 
   return (
     <div className="gw-grid-2">
       <div className="gw-card">
         <div className="gw-card-head">
           <div>
-            <h2 className="gw-card-title">Sapling Evidence Capture</h2>
-            <p className="gw-card-sub">
-              Snap the sapling — GreenWatch automatically checks foliage, sharpness, duplicates, and species.
-            </p>
+            <h2 className="gw-card-title">{t(lang, 'capture.title')}</h2>
+            <p className="gw-card-sub">{t(lang, 'capture.sub')}</p>
           </div>
         </div>
 
         <form onSubmit={handleSubmit}>
           <div className="gw-field">
-            <label className="gw-label">Plantation Drive</label>
+            <label className="gw-label">{t(lang, 'capture.drive_label')}</label>
             <select
               className="gw-select"
               value={driveId}
               onChange={(e) => setDriveId(e.target.value)}
             >
-              {drives.length === 0 && <option value="">No drive loaded</option>}
+              {drives.length === 0 && <option value="">{t(lang, 'capture.no_drive')}</option>}
               {drives.map((d) => (
                 <option key={d.id} value={d.id}>
-                  {d.title} ({d.geofence_radius_m} m geofence)
+                  {d.title} ({d.geofence_radius_m} {t(lang, 'capture.geofence')})
                 </option>
               ))}
             </select>
           </div>
 
           <div className="gw-field">
-            <label className="gw-label">Field Photograph</label>
+            <label className="gw-label">{t(lang, 'capture.photo_label')}</label>
 
             <input
               ref={cameraRef}
@@ -321,9 +319,9 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
                     <circle cx="12" cy="13" r="3" />
                   </svg>
                 </div>
-                <div style={{ fontSize: 13.5, fontWeight: 600 }}>Capture or attach sapling photo</div>
+                <div style={{ fontSize: 13.5, fontWeight: 600 }}>{t(lang, 'capture.drop_title')}</div>
                 <div style={{ fontSize: 12, color: 'var(--ink-tertiary)', marginTop: 3 }}>
-                  No manual species entry needed — AI identifies the plant during verification.
+                  {t(lang, 'capture.drop_sub')}
                 </div>
                 <div className="gw-dropzone-actions">
                   <button
@@ -331,14 +329,14 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
                     className="gw-btn sm"
                     onClick={() => cameraRef.current?.click()}
                   >
-                    Open Camera
+                    {t(lang, 'capture.open_camera')}
                   </button>
                   <button
                     type="button"
                     className="gw-btn sm secondary"
                     onClick={() => galleryRef.current?.click()}
                   >
-                    Choose File
+                    {t(lang, 'capture.choose_file')}
                   </button>
                 </div>
               </div>
@@ -349,7 +347,7 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
                   <span>
                     {coords
                       ? `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)} · ${coords.source === 'exif' ? 'EXIF' : 'LIVE'}`
-                      : 'Locking GPS...'}
+                      : t(lang, 'capture.locking_gps')}
                   </span>
                   <button
                     type="button"
@@ -364,7 +362,7 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
                       cursor: 'pointer',
                     }}
                   >
-                    Replace
+                    {t(lang, 'capture.replace')}
                   </button>
                 </div>
               </div>
@@ -373,7 +371,7 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
 
           <button className="gw-btn primary full" type="submit" disabled={busy || !file || !coords}>
             {busy
-              ? 'Verifying & Identifying Species...'
+              ? t(lang, 'capture.verifying')
               : navigator.onLine
                 ? t(lang, 'cta.verify_log')
                 : t(lang, 'cta.queue_offline')}
@@ -387,19 +385,19 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         <div className="gw-card">
           <div className="gw-card-head" style={{ marginBottom: 12 }}>
-            <h3 className="gw-card-title">Verification Telemetry</h3>
+            <h3 className="gw-card-title">{t(lang, 'capture.telemetry_title')}</h3>
             {statusBadge && <span className={`gw-badge ${statusBadge.cls}`}>{statusBadge.label}</span>}
           </div>
 
           <div className="gw-telemetry">
             <div className="gw-metric">
-              <div className="gw-metric-k">Identified Species</div>
+              <div className="gw-metric-k">{t(lang, 'capture.species_label')}</div>
               <div className="gw-metric-v">
                 {lastCv
                   ? lastCv.is_plant === false
-                    ? 'Not a Plant'
-                    : lastCv.species_common || 'Unidentified Sapling'
-                  : 'Awaiting scan'}
+                    ? t(lang, 'capture.not_plant')
+                    : lastCv.species_common || t(lang, 'capture.unidentified')
+                  : t(lang, 'capture.awaiting_scan')}
               </div>
               {lastCv?.species_scientific && (
                 <div style={{ fontSize: 11, fontStyle: 'italic', color: 'var(--ink-tertiary)', marginTop: 2 }}>
@@ -409,7 +407,7 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
             </div>
 
             <div className="gw-metric">
-              <div className="gw-metric-k">AI Confidence</div>
+              <div className="gw-metric-k">{t(lang, 'capture.ai_confidence')}</div>
               <div className="gw-metric-v">
                 {lastCv
                   ? lastCv.species_confidence
@@ -425,28 +423,30 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
             </div>
 
             <div className="gw-metric">
-              <div className="gw-metric-k">Foliage (ExG)</div>
+              <div className="gw-metric-k">{t(lang, 'capture.foliage')}</div>
               <div className="gw-metric-v">
                 {lastCv?.foliage_pct !== undefined ? `${lastCv.foliage_pct}%` : '--'}
               </div>
             </div>
 
             <div className="gw-metric">
-              <div className="gw-metric-k">Sharpness</div>
+              <div className="gw-metric-k">{t(lang, 'capture.sharpness')}</div>
               <div className="gw-metric-v">
-                {lastCv ? `${lastCv.blur_score} (${lastCv.is_blurry ? 'Blurry' : 'Sharp'})` : '--'}
+                {lastCv
+                  ? `${lastCv.blur_score} (${lastCv.is_blurry ? t(lang, 'capture.blurry') : t(lang, 'capture.sharp')})`
+                  : '--'}
               </div>
             </div>
 
             <div className="gw-metric">
-              <div className="gw-metric-k">Coordinates</div>
+              <div className="gw-metric-k">{t(lang, 'capture.coordinates')}</div>
               <div className="gw-metric-v">
-                {coords ? `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}` : 'Awaiting photo'}
+                {coords ? `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}` : t(lang, 'capture.awaiting_photo')}
               </div>
             </div>
 
             <div className="gw-metric">
-              <div className="gw-metric-k">Drive Distance</div>
+              <div className="gw-metric-k">{t(lang, 'capture.drive_distance')}</div>
               <div className="gw-metric-v">
                 {geofenceDistance !== null
                   ? `${geofenceDistance} m`
@@ -459,7 +459,7 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
 
           {lastCv && (
             <div style={{ marginTop: 10, fontSize: 11.5, color: 'var(--ink-secondary)' }}>
-              64-bit pHash: <span className="gw-mono">{lastCv.image_phash}</span> · Verdict:{' '}
+              64-bit pHash: <span className="gw-mono">{lastCv.image_phash}</span> · {t(lang, 'capture.verdict')}:{' '}
               <strong>{lastCv.verdict}</strong>
             </div>
           )}
@@ -469,13 +469,13 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
           <div className="gw-card-head" style={{ marginBottom: 10 }}>
             <h3 className="gw-card-title">{t(lang, 'label.outbox')}</h3>
             <span className={`gw-badge ${queued.length > 0 ? 'warn' : 'neutral'}`}>
-              {queued.length} pending
+              {queued.length} {t(lang, 'capture.pending_suffix')}
             </span>
           </div>
 
           {queued.length === 0 ? (
             <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-tertiary)' }}>
-              All local captures are synced. Submissions made without internet are held safely in IndexedDB.
+              {t(lang, 'capture.outbox_empty')}
             </p>
           ) : (
             queued.map((q) => (

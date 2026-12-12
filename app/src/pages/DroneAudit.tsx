@@ -1,5 +1,6 @@
 import { type ChangeEvent, useEffect, useRef, useState } from 'react';
 import { API_BASE_URL } from '../lib/supabaseClient';
+import { t, useLang } from '../lib/i18n';
 
 interface AnalyzeResponse {
   green_cover_pct: number;
@@ -34,17 +35,14 @@ async function generateSamplePlotBlob(variant: 'before' | 'after'): Promise<File
   canvas.height = 520;
   const ctx = canvas.getContext('2d')!;
 
-  // Base dry soil + campus walkway
   ctx.fillStyle = '#9c8b78';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  // Textured soil patches
   for (let i = 0; i < 160; i++) {
     ctx.fillStyle = i % 2 === 0 ? 'rgba(130, 112, 92, 0.35)' : 'rgba(176, 160, 140, 0.28)';
     ctx.fillRect((i * 73) % 780, (i * 47) % 500, 42, 24);
   }
 
-  // Concrete road cutting across plot
   ctx.fillStyle = '#7c8185';
   ctx.fillRect(0, 238, 800, 46);
 
@@ -85,18 +83,17 @@ async function generateSamplePlotBlob(variant: 'before' | 'after'): Promise<File
 }
 
 export default function DroneAudit() {
+  const lang = useLang();
   const [mode, setMode] = useState<AuditMode>('single');
   const [exgThreshold, setExgThreshold] = useState(0.08);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Single scan state
   const [singleFile, setSingleFile] = useState<File | null>(null);
   const [singlePreview, setSinglePreview] = useState<string | null>(null);
   const [analysis, setAnalysis] = useState<AnalyzeResponse | null>(null);
   const [viewLayer, setViewLayer] = useState<ViewLayer>('heatmap');
 
-  // Compare state
   const [beforeFile, setBeforeFile] = useState<File | null>(null);
   const [afterFile, setAfterFile] = useState<File | null>(null);
   const [compareRes, setCompareRes] = useState<CompareResponse | null>(null);
@@ -125,7 +122,7 @@ export default function DroneAudit() {
       const data = (await res.json()) as AnalyzeResponse;
       setAnalysis(data);
     } catch (err) {
-      setError(`Could not analyze aerial frame: ${(err as Error).message}. Ensure FastAPI is running on port 8000.`);
+      setError(`Could not analyze aerial frame: ${(err as Error).message}`);
     } finally {
       setBusy(false);
     }
@@ -162,7 +159,7 @@ export default function DroneAudit() {
       const data = (await res.json()) as CompareResponse;
       setCompareRes(data);
     } catch (err) {
-      setError(`Comparison failed: ${(err as Error).message}. Ensure FastAPI is running on port 8000.`);
+      setError(`Comparison failed: ${(err as Error).message}`);
     } finally {
       setBusy(false);
     }
@@ -190,12 +187,10 @@ export default function DroneAudit() {
       <div className="gw-card" style={{ marginBottom: 18 }}>
         <div className="gw-card-head" style={{ marginBottom: 12 }}>
           <div>
-            <h2 className="gw-card-title">UAV / Drone Aerial Canopy Audit</h2>
-            <p className="gw-card-sub">
-              Computes Excess Green (ExG = 2G - R - B) and VARI vegetation indices on top-down RGB drone imagery.
-            </p>
+            <h2 className="gw-card-title">{t(lang, 'drone.title')}</h2>
+            <p className="gw-card-sub">{t(lang, 'drone.sub')}</p>
           </div>
-          <div className="gw-segmented" style={{ marginBottom: 0, minWidth: 240 }}>
+          <div className="gw-segmented" style={{ marginBottom: 0, minWidth: 220 }}>
             <button
               type="button"
               className={`gw-seg-btn ${mode === 'single' ? 'active' : ''}`}
@@ -204,7 +199,7 @@ export default function DroneAudit() {
                 setError(null);
               }}
             >
-              Single Plot Scan
+              {t(lang, 'drone.mode_single')}
             </button>
             <button
               type="button"
@@ -214,7 +209,7 @@ export default function DroneAudit() {
                 setError(null);
               }}
             >
-              Before vs After
+              {t(lang, 'drone.mode_compare')}
             </button>
           </div>
         </div>
@@ -222,7 +217,7 @@ export default function DroneAudit() {
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
           <div style={{ flex: 1, minWidth: 220 }}>
             <label className="gw-label" style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span>ExG Sensitivity Threshold</span>
+              <span>{t(lang, 'drone.threshold')}</span>
               <span className="gw-mono">{exgThreshold.toFixed(2)}</span>
             </label>
             <input
@@ -251,7 +246,7 @@ export default function DroneAudit() {
                 disabled={busy}
                 onClick={() => singleInputRef.current?.click()}
               >
-                Upload Drone Frame
+                {t(lang, 'drone.upload_frame')}
               </button>
               {singleFile && (
                 <button
@@ -260,7 +255,7 @@ export default function DroneAudit() {
                   disabled={busy}
                   onClick={() => runSingleAnalysis(singleFile, exgThreshold)}
                 >
-                  Re-Run Threshold
+                  {t(lang, 'drone.rerun')}
                 </button>
               )}
               <button
@@ -269,7 +264,7 @@ export default function DroneAudit() {
                 disabled={busy}
                 onClick={loadSampleSingle}
               >
-                Test Sample Plot
+                {t(lang, 'drone.sample_plot')}
               </button>
             </div>
           ) : (
@@ -289,10 +284,10 @@ export default function DroneAudit() {
                 style={{ display: 'none' }}
               />
               <button type="button" className="gw-btn sm secondary" onClick={() => beforeInputRef.current?.click()}>
-                {beforeFile ? `Before: ${beforeFile.name.slice(0, 14)}` : 'Pick Before'}
+                {beforeFile ? `Before: ${beforeFile.name.slice(0, 14)}` : t(lang, 'drone.pick_before')}
               </button>
               <button type="button" className="gw-btn sm secondary" onClick={() => afterInputRef.current?.click()}>
-                {afterFile ? `After: ${afterFile.name.slice(0, 14)}` : 'Pick After'}
+                {afterFile ? `After: ${afterFile.name.slice(0, 14)}` : t(lang, 'drone.pick_after')}
               </button>
               <button
                 type="button"
@@ -300,10 +295,10 @@ export default function DroneAudit() {
                 disabled={busy || !beforeFile || !afterFile}
                 onClick={() => beforeFile && afterFile && runCompare(beforeFile, afterFile)}
               >
-                {busy ? 'Computing...' : 'Run Diff'}
+                {busy ? t(lang, 'drone.computing') : t(lang, 'drone.run_diff')}
               </button>
               <button type="button" className="gw-btn sm secondary" disabled={busy} onClick={loadSamplePair}>
-                Test Sample Pair
+                {t(lang, 'drone.sample_pair')}
               </button>
             </div>
           )}
@@ -316,9 +311,9 @@ export default function DroneAudit() {
         <div className="gw-grid-2">
           <div className="gw-card">
             <div className="gw-card-head">
-              <h3 className="gw-card-title">Aerial Visualization</h3>
+              <h3 className="gw-card-title">{t(lang, 'drone.visual_title')}</h3>
               {analysis && (
-                <div style={{ display: 'flex', gap: 6 }}>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   {(['heatmap', 'mask', 'original'] as ViewLayer[]).map((layer) => (
                     <button
                       key={layer}
@@ -326,7 +321,11 @@ export default function DroneAudit() {
                       className={`gw-btn sm ${viewLayer === layer ? 'primary' : 'secondary'}`}
                       onClick={() => setViewLayer(layer)}
                     >
-                      {layer === 'heatmap' ? 'ExG Heatmap' : layer === 'mask' ? 'Canopy Mask' : 'Original'}
+                      {layer === 'heatmap'
+                        ? t(lang, 'drone.layer_heatmap')
+                        : layer === 'mask'
+                          ? t(lang, 'drone.layer_mask')
+                          : t(lang, 'drone.layer_original')}
                     </button>
                   ))}
                 </div>
@@ -343,9 +342,9 @@ export default function DroneAudit() {
               </div>
             ) : (
               <div className="gw-dropzone" style={{ padding: '44px 16px' }}>
-                <div style={{ fontWeight: 600, fontSize: 14 }}>No aerial frame loaded</div>
+                <div style={{ fontWeight: 600, fontSize: 14 }}>{t(lang, 'drone.no_frame')}</div>
                 <div style={{ fontSize: 12.5, color: 'var(--ink-tertiary)', marginTop: 4 }}>
-                  Upload any top-down RGB drone capture (DJI / orthophoto) or click “Test Sample Plot”.
+                  {t(lang, 'drone.no_frame_sub')}
                 </div>
               </div>
             )}
@@ -353,40 +352,40 @@ export default function DroneAudit() {
 
           <div className="gw-card">
             <div className="gw-card-head">
-              <h3 className="gw-card-title">Canopy Telemetry</h3>
+              <h3 className="gw-card-title">{t(lang, 'drone.telemetry_title')}</h3>
               {analysis && (
                 <span className={`gw-badge ${analysis.green_cover_pct >= 25 ? 'ok' : 'warn'}`}>
-                  {analysis.green_cover_pct >= 25 ? 'Vegetated' : 'Sparse / Barren'}
+                  {analysis.green_cover_pct >= 25 ? t(lang, 'drone.vegetated') : t(lang, 'drone.sparse')}
                 </span>
               )}
             </div>
 
             <div className="gw-telemetry">
               <div className="gw-metric">
-                <div className="gw-metric-k">Green Cover</div>
+                <div className="gw-metric-k">{t(lang, 'drone.green_cover')}</div>
                 <div className="gw-metric-v">{analysis ? `${analysis.green_cover_pct}%` : '--'}</div>
               </div>
               <div className="gw-metric">
-                <div className="gw-metric-k">Barren / Built</div>
+                <div className="gw-metric-k">{t(lang, 'drone.barren_built')}</div>
                 <div className="gw-metric-v">{analysis ? `${analysis.barren_pct}%` : '--'}</div>
               </div>
               <div className="gw-metric">
-                <div className="gw-metric-k">Canopy Clusters</div>
+                <div className="gw-metric-k">{t(lang, 'drone.clusters')}</div>
                 <div className="gw-metric-v">{analysis ? analysis.canopy_clusters : '--'}</div>
               </div>
               <div className="gw-metric">
-                <div className="gw-metric-k">Mean ExG / VARI</div>
+                <div className="gw-metric-k">{t(lang, 'drone.mean_indices')}</div>
                 <div className="gw-metric-v">
                   {analysis ? `${analysis.mean_exg} / ${analysis.mean_vari}` : '--'}
                 </div>
               </div>
               <div className="gw-metric" style={{ gridColumn: '1 / -1' }}>
-                <div className="gw-metric-k">UAV EXIF Coordinates</div>
+                <div className="gw-metric-k">{t(lang, 'drone.exif_coords')}</div>
                 <div className="gw-metric-v">
                   {analysis
                     ? analysis.exif_gps.has_exif_gps
                       ? `${analysis.exif_gps.lat}, ${analysis.exif_gps.lng}`
-                      : 'No EXIF GPS in uploaded frame'
+                      : t(lang, 'drone.no_exif')
                     : '--'}
                 </div>
               </div>
@@ -399,10 +398,8 @@ export default function DroneAudit() {
         <div className="gw-card">
           <div className="gw-card-head">
             <div>
-              <h3 className="gw-card-title">Change Detection Output (Before vs. After)</h3>
-              <p className="gw-card-sub">
-                Quantifies net canopy growth after plantation drives or sudden clearing for illegal cutting audits.
-              </p>
+              <h3 className="gw-card-title">{t(lang, 'drone.compare_title')}</h3>
+              <p className="gw-card-sub">{t(lang, 'drone.compare_sub')}</p>
             </div>
             {compareRes && (
               <span
@@ -421,23 +418,23 @@ export default function DroneAudit() {
 
           {compareRes ? (
             <>
-              <div className="gw-telemetry" style={{ gridTemplateColumns: 'repeat(4, 1fr)', marginBottom: 14 }}>
+              <div className="gw-telemetry" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(125px, 1fr))', marginBottom: 14 }}>
                 <div className="gw-metric">
-                  <div className="gw-metric-k">Before Cover</div>
+                  <div className="gw-metric-k">{t(lang, 'drone.before_cover')}</div>
                   <div className="gw-metric-v">{compareRes.before_green_pct}%</div>
                 </div>
                 <div className="gw-metric">
-                  <div className="gw-metric-k">After Cover</div>
+                  <div className="gw-metric-k">{t(lang, 'drone.after_cover')}</div>
                   <div className="gw-metric-v">{compareRes.after_green_pct}%</div>
                 </div>
                 <div className="gw-metric">
-                  <div className="gw-metric-k">Net Change</div>
+                  <div className="gw-metric-k">{t(lang, 'drone.net_change')}</div>
                   <div className="gw-metric-v">
                     {compareRes.net_change_pct > 0 ? `+${compareRes.net_change_pct}%` : `${compareRes.net_change_pct}%`}
                   </div>
                 </div>
                 <div className="gw-metric">
-                  <div className="gw-metric-k">Gain / Loss</div>
+                  <div className="gw-metric-k">{t(lang, 'drone.gain_loss')}</div>
                   <div className="gw-metric-v">
                     +{compareRes.gain_pct}% / -{compareRes.loss_pct}%
                   </div>
@@ -454,13 +451,13 @@ export default function DroneAudit() {
 
               <div className="gw-legend">
                 <span className="gw-legend-item">
-                  <span className="gw-swatch" style={{ background: '#6ee15f' }} /> New Canopy Growth
+                  <span className="gw-swatch" style={{ background: '#6ee15f' }} /> {t(lang, 'drone.legend_growth')}
                 </span>
                 <span className="gw-legend-item">
-                  <span className="gw-swatch" style={{ background: '#eb4848' }} /> Canopy Loss / Clearing
+                  <span className="gw-swatch" style={{ background: '#eb4848' }} /> {t(lang, 'drone.legend_loss')}
                 </span>
                 <span className="gw-legend-item">
-                  <span className="gw-swatch" style={{ background: '#488a5c' }} /> Stable Vegetation
+                  <span className="gw-swatch" style={{ background: '#488a5c' }} /> {t(lang, 'drone.legend_stable')}
                 </span>
                 <span className="gw-legend-item gw-mono">
                   ORB Homography Alignment: {compareRes.aligned_with_orb ? 'ACTIVE' : 'DIRECT'}
@@ -469,9 +466,9 @@ export default function DroneAudit() {
             </>
           ) : (
             <div className="gw-dropzone" style={{ padding: '40px 16px' }}>
-              <div style={{ fontWeight: 600, fontSize: 14 }}>Select Before & After drone frames</div>
+              <div style={{ fontWeight: 600, fontSize: 14 }}>{t(lang, 'drone.select_pair')}</div>
               <div style={{ fontSize: 12.5, color: 'var(--ink-tertiary)', marginTop: 4 }}>
-                Pick two aerial captures of the same site—or click “Test Sample Pair” to see live growth detection.
+                {t(lang, 'drone.select_pair_sub')}
               </div>
             </div>
           )}

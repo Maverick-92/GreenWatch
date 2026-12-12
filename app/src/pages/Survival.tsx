@@ -7,6 +7,7 @@ import {
   submitSurvivalOnline,
 } from '../lib/offlineSync';
 import { VolunteerRemindersBanner } from '../components/VolunteerRemindersBanner';
+import { t, useLang } from '../lib/i18n';
 
 interface SurvivalProps {
   userId: string;
@@ -16,6 +17,7 @@ interface SurvivalProps {
 const TREES_CACHE_KEY = 'greenwatch_trees_cache_v1';
 
 export default function Survival({ userId, onQueueChange }: SurvivalProps) {
+  const lang = useLang();
   const [trees, setTrees] = useState<TreeRecord[]>([]);
   const [search, setSearch] = useState('');
   const [selectedTree, setSelectedTree] = useState<TreeRecord | null>(null);
@@ -52,10 +54,10 @@ export default function Survival({ userId, onQueueChange }: SurvivalProps) {
     const q = search.trim().toLowerCase();
     if (!q) return trees;
     return trees.filter(
-      (t) =>
-        t.species.toLowerCase().includes(q) ||
-        String(t.id).includes(q) ||
-        (t.volunteer_name || '').toLowerCase().includes(q)
+      (tree) =>
+        tree.species.toLowerCase().includes(q) ||
+        String(tree.id).includes(q) ||
+        (tree.volunteer_name || '').toLowerCase().includes(q)
     );
   }, [trees, search]);
 
@@ -72,7 +74,7 @@ export default function Survival({ userId, onQueueChange }: SurvivalProps) {
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!selectedTree || !file) {
-      setFeedback({ type: 'warn', text: 'Select a sapling and attach a current photo first.' });
+      setFeedback({ type: 'warn', text: t(lang, 'survival.msg_select_first') });
       return;
     }
 
@@ -96,7 +98,7 @@ export default function Survival({ userId, onQueueChange }: SurvivalProps) {
         return;
       }
 
-      setFeedback({ type: 'info', text: 'Checking follow-up photo against Day-1 hash and blur threshold...' });
+      setFeedback({ type: 'info', text: t(lang, 'survival.msg_checking') });
       const res = await submitSurvivalOnline({
         userId,
         treeId: selectedTree.id,
@@ -141,11 +143,9 @@ export default function Survival({ userId, onQueueChange }: SurvivalProps) {
           <div className="gw-card-head">
             <div>
               <h3 className="gw-card-title">
-                Survival Check-In · #{selectedTree.id} {selectedTree.species}
+                {t(lang, 'survival.checkin_title')} · #{selectedTree.id} {selectedTree.species}
               </h3>
-              <p className="gw-card-sub">
-                Follow-up photo is hashed against the original planting record to block recycled photos.
-              </p>
+              <p className="gw-card-sub">{t(lang, 'survival.checkin_sub')}</p>
             </div>
             <button
               type="button"
@@ -155,33 +155,33 @@ export default function Survival({ userId, onQueueChange }: SurvivalProps) {
                 setFile(null);
               }}
             >
-              Close
+              {t(lang, 'survival.close')}
             </button>
           </div>
 
           <form onSubmit={handleSubmit}>
             <div className="gw-field">
-              <label className="gw-label">Current Condition</label>
+              <label className="gw-label">{t(lang, 'survival.condition')}</label>
               <div className="gw-segmented" style={{ marginBottom: 0 }}>
                 <button
                   type="button"
                   className={`gw-seg-btn ${statusChoice === 'Alive' ? 'active' : ''}`}
                   onClick={() => setStatusChoice('Alive')}
                 >
-                  Alive / Growing
+                  {t(lang, 'survival.alive_growing')}
                 </button>
                 <button
                   type="button"
                   className={`gw-seg-btn ${statusChoice === 'Dead' ? 'active' : ''}`}
                   onClick={() => setStatusChoice('Dead')}
                 >
-                  Dead / Missing
+                  {t(lang, 'survival.dead_missing')}
                 </button>
               </div>
             </div>
 
             <div className="gw-field">
-              <label className="gw-label">Current Photo</label>
+              <label className="gw-label">{t(lang, 'survival.current_photo')}</label>
               <input
                 ref={fileRef}
                 type="file"
@@ -189,22 +189,26 @@ export default function Survival({ userId, onQueueChange }: SurvivalProps) {
                 style={{ display: 'none' }}
                 onChange={handlePhotoChange}
               />
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   className="gw-btn sm secondary"
                   onClick={() => fileRef.current?.click()}
                 >
-                  {file ? 'Change Photo' : 'Attach Follow-Up Photo'}
+                  {file ? t(lang, 'survival.change_photo') : t(lang, 'survival.attach_photo')}
                 </button>
                 <span style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
-                  {file ? file.name : 'No photo selected'}
+                  {file ? file.name : t(lang, 'survival.no_photo')}
                 </span>
               </div>
             </div>
 
             <button className="gw-btn primary" type="submit" disabled={busy || !file}>
-              {busy ? 'Verifying...' : `Record as ${statusChoice}`}
+              {busy
+                ? t(lang, 'survival.verifying')
+                : statusChoice === 'Alive'
+                  ? t(lang, 'survival.record_alive')
+                  : t(lang, 'survival.record_dead')}
             </button>
           </form>
         </div>
@@ -219,11 +223,13 @@ export default function Survival({ userId, onQueueChange }: SurvivalProps) {
       <div className="gw-card">
         <div className="gw-card-head">
           <div>
-            <h2 className="gw-card-title">Planted Registry ({filtered.length})</h2>
-            <p className="gw-card-sub">Select any sapling to log a repeat survival inspection.</p>
+            <h2 className="gw-card-title">
+              {t(lang, 'survival.registry_title')} ({filtered.length})
+            </h2>
+            <p className="gw-card-sub">{t(lang, 'survival.registry_sub')}</p>
           </div>
           <button type="button" className="gw-btn sm secondary" onClick={loadTrees}>
-            Refresh
+            {t(lang, 'survival.refresh')}
           </button>
         </div>
 
@@ -232,12 +238,12 @@ export default function Survival({ userId, onQueueChange }: SurvivalProps) {
           style={{ marginBottom: 14 }}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Filter by species, sapling ID, or volunteer..."
+          placeholder={t(lang, 'survival.search_placeholder')}
         />
 
         {filtered.length === 0 ? (
           <p style={{ fontSize: 13, color: 'var(--ink-tertiary)', margin: 0 }}>
-            No saplings logged yet. Submit your first capture in Log Sapling.
+            {t(lang, 'survival.empty')}
           </p>
         ) : (
           filtered.map((tree) => (
@@ -249,10 +255,10 @@ export default function Survival({ userId, onQueueChange }: SurvivalProps) {
                     #{tree.id} {tree.species}
                   </span>
                   <span className={`gw-badge ${tree.status === 'Alive' ? 'ok' : 'danger'}`}>
-                    {tree.status}
+                    {tree.status === 'Alive' ? t(lang, 'survival.status_alive') : t(lang, 'survival.status_dead')}
                   </span>
-                  {tree.duplicate_flag && <span className="gw-badge warn">Duplicate Flag</span>}
-                  {tree.out_of_drive_zone && <span className="gw-badge warn">Outside Geofence</span>}
+                  {tree.duplicate_flag && <span className="gw-badge warn">{t(lang, 'survival.duplicate_flag')}</span>}
+                  {tree.out_of_drive_zone && <span className="gw-badge warn">{t(lang, 'survival.outside_geofence')}</span>}
                 </div>
                 <div className="gw-mono" style={{ fontSize: 11.5, color: 'var(--ink-tertiary)', marginTop: 4 }}>
                   {tree.lat.toFixed(5)}, {tree.lng.toFixed(5)} · {tree.planted_date}
@@ -267,7 +273,7 @@ export default function Survival({ userId, onQueueChange }: SurvivalProps) {
                   setFeedback(null);
                 }}
               >
-                Check-In
+                {t(lang, 'survival.check_in')}
               </button>
             </div>
           ))
