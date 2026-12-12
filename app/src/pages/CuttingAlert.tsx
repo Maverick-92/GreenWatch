@@ -1,26 +1,51 @@
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { t, useLang } from '../lib/i18n';
 
+interface GpsFix {
+  lat: number;
+  lng: number;
+  accuracy: number | null;
+}
+
 export function CuttingAlert({ supabase }: { supabase: SupabaseClient }) {
   const lang = useLang();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   const [file, setFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [description, setDescription] = useState('');
-  const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [coords, setCoords] = useState<GpsFix | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ type: 'ok' | 'err' | 'info'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!file) {
+      setPreviewUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+
+  function clearPhoto() {
+    setFile(null);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  }
 
   function grabGps() {
     if (!navigator.geolocation) {
       setMsg({ type: 'err', text: 'GPS not supported on this device.' });
       return;
     }
-    setMsg({ type: 'info', text: 'Fetching GPS coordinates...' });
+    setMsg({ type: 'info', text: t(lang, 'cutting.gps_fetching') });
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setCoords({
           lat: Number(pos.coords.latitude.toFixed(6)),
           lng: Number(pos.coords.longitude.toFixed(6)),
+          accuracy: Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null,
         });
         setMsg(null);
       },
@@ -32,7 +57,7 @@ export function CuttingAlert({ supabase }: { supabase: SupabaseClient }) {
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!coords) {
-      setMsg({ type: 'err', text: 'Please capture GPS location first.' });
+      setMsg({ type: 'err', text: t(lang, 'cutting.gps_required') });
       return;
     }
     setBusy(true);
@@ -58,7 +83,7 @@ export function CuttingAlert({ supabase }: { supabase: SupabaseClient }) {
       });
       if (error) throw error;
 
-      setFile(null);
+      clearPhoto();
       setDescription('');
       setMsg({ type: 'ok', text: t(lang, 'cutting.success') });
     } catch (err) {
@@ -70,6 +95,15 @@ export function CuttingAlert({ supabase }: { supabase: SupabaseClient }) {
       setBusy(false);
     }
   }
+
+  const accuracyColor =
+    coords?.accuracy == null
+      ? '#475569'
+      : coords.accuracy <= 25
+        ? '#1b4332'
+        : coords.accuracy <= 75
+          ? '#b45309'
+          : '#dc2626';
 
   return (
     <div className="gw-card">
@@ -84,16 +118,40 @@ export function CuttingAlert({ supabase }: { supabase: SupabaseClient }) {
         </div>
       )}
 
-      <form onSubmit={handleSubmit} style={{ display: 'grid', gap: 12 }}>
+      <form onSubmit={handleSubmit} style={{ display: 'grid', gap: 14 }}>
         <div className="gw-field">
           <label className="gw-label">{t(lang, 'cutting.photo')}</label>
           <input
+            ref={fileInputRef}
             className="gw-input"
             type="file"
             accept="image/*"
             capture="environment"
             onChange={(e) => setFile(e.target.files?.[0] || null)}
           />
+          {previewUrl && (
+            <div style={{ marginTop: 10, display: 'grid', gap: 8 }}>
+              <img
+                src={previewUrl}
+                alt="Selected evidence preview"
+                style={{
+                  width: '100%',
+                  maxHeight: 240,
+                  objectFit: 'cover',
+                  borderRadius: 10,
+                  border: '1px solid rgba(0,0,0,0.12)',
+                }}
+              />
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--ink-secondary)' }}>
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {file?.name}
+                </span>
+                <button type="button" className="gw-btn sm" onClick={clearPhoto}>
+                  {t(lang, 'cutting.remove_photo')}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="gw-field">
@@ -102,25 +160,52 @@ export function CuttingAlert({ supabase }: { supabase: SupabaseClient }) {
             className="gw-input"
             rows={3}
             required
-            placeholder="Landmark, road name, number of trees affected..."
+            placeholder={t(lang, 'cutting.desc_placeholder')}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
           />
         </div>
 
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
-          <button type="button" className="gw-btn" onClick={grabGps}>
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            gap: 10,
+            padding: 10,
+            borderRadius: 10,
+            background: 'rgba(0,0,0,0.03)',
+          }}
+        >
+          <button type="button" className="gw-btn sm" onClick={grabGps}>
             {t(lang, 'cutting.gps')}
           </button>
           {coords && (
-            <span style={{ fontSize: 13, color: '#1b4332', fontWeight: 600 }}>
-              {coords.lat}, {coords.lng}
-            </span>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
+              <span style={{ fontFamily: 'monospace', fontWeight: 600, color: '#1b4332' }}>
+                {coords.lat}, {coords.lng}
+              </span>
+              {coords.accuracy !== null && (
+                <span
+                  style={{
+                    padding: '2px 8px',
+                    borderRadius: 999,
+                    background: 'rgba(255,255,255,0.85)',
+                    border: `1px solid ${accuracyColor}`,
+                    color: accuracyColor,
+                    fontWeight: 600,
+                    fontSize: 11.5,
+                  }}
+                >
+                  {t(lang, 'cutting.gps_accuracy')}: ±{coords.accuracy} m
+                </span>
+              )}
+            </div>
           )}
         </div>
 
-        <button type="submit" className="gw-btn primary" disabled={busy || !coords}>
-          {busy ? 'Submitting...' : t(lang, 'cutting.submit')}
+        <button type="submit" className="gw-btn primary" disabled={busy || !coords} style={{ width: '100%' }}>
+          {busy ? t(lang, 'cutting.submitting') : t(lang, 'cutting.submit')}
         </button>
       </form>
     </div>

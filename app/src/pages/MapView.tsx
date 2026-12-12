@@ -18,6 +18,7 @@ interface TreeCoordRow {
   id: string | number;
   species?: string | null;
   status?: string | null;
+  photo_url?: string | null;
   admin_verified?: boolean | null;
   duplicate_flag?: boolean | null;
   lat?: number | null;
@@ -28,10 +29,25 @@ interface TreeCoordRow {
 interface CuttingRow {
   id: string | number;
   description?: string | null;
+  photo_url?: string | null;
   status?: string | null;
   lat?: number | null;
   lng?: number | null;
   created_at?: string | null;
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&')
+    .replace(/</g, '<')
+    .replace(/>/g, '>')
+    .replace(/"/g, '"')
+    .replace(/'/g, ''');
+}
+
+function safeThumbHtml(photoUrl?: string | null, alt = 'Photo'): string {
+  if (!photoUrl || !/^https?:\/\//i.test(photoUrl)) return '';
+  return `<div style="margin-top:6px;"><img src="${escapeHtml(photoUrl)}" alt="${escapeHtml(alt)}" loading="lazy" onerror="this.style.display='none'" style="width:168px;max-width:100%;height:104px;object-fit:cover;border-radius:6px;display:block;border:1px solid #e5e7eb;" /></div>`;
 }
 
 function pinIcon(color: string) {
@@ -50,7 +66,7 @@ export function MapView({ supabase }: { supabase: SupabaseClient }) {
   const geeLayerRef = useRef<L.TileLayer | null>(null);
 
   const [showSentinel, setShowSentinel] = useState(false);
-  const [sentinelMsg, setSentinelMsg] = useState<string | null>(null);
+  const [sentinelNotice, setSentinelNotice] = useState<{ type: 'info' | 'err'; text: string } | null>(null);
   const [counts, setCounts] = useState({ verified: 0, pending: 0, cutting: 0 });
 
   useEffect(() => {
@@ -60,9 +76,11 @@ export function MapView({ supabase }: { supabase: SupabaseClient }) {
     const map = L.map(mapElRef.current, { zoomControl: true }).setView([12.9022, 77.5186], 15);
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 20,
-      attribution: '&copy; OpenStreetMap contributors',
+      attribution: '© OpenStreetMap contributors',
     }).addTo(map);
     mapRef.current = map;
+
+    const resizeTimer = window.setTimeout(() => map.invalidateSize(), 180);
 
     const cluster = L.markerClusterGroup({
       spiderfyOnMaxZoom: true,
@@ -90,12 +108,19 @@ export function MapView({ supabase }: { supabase: SupabaseClient }) {
         const isVerified = Boolean(row.admin_verified) && !row.duplicate_flag;
         if (isVerified) vCount += 1;
         else pCount += 1;
+        const speciesLabel = escapeHtml(row.species || 'Sapling');
+        const statusLabel = escapeHtml(row.status || 'Alive');
+        const badgeColor = isVerified ? '#1b4332' : '#d97706';
+        const badgeText = isVerified ? 'Verified' : 'Pending Review';
         const m = L.marker([row.lat, row.lng], {
-          icon: pinIcon(isVerified ? '#1b4332' : '#d97706'),
+          icon: pinIcon(badgeColor),
         }).bindPopup(
-          `<strong>${row.species || 'Sapling'}</strong><br/>Status: ${row.status || 'Alive'}<br/>${
-            isVerified ? 'Verified' : 'Pending Review'
-          }`
+          `<div style="min-width:168px;max-width:210px;font-size:12.5px;line-height:1.4;">` +
+            `<strong>${speciesLabel}</strong><br/>` +
+            `<span>Status: ${statusLabel}</span><br/>` +
+            `<span style="display:inline-block;margin-top:3px;padding:1px 6px;border-radius:999px;background:${badgeColor};color:#fff;font-size:11px;font-weight:600;">${badgeText}</span>` +
+            safeThumbHtml(row.photo_url, row.species || 'Sapling') +
+            `</div>`
         );
         cluster.addLayer(m);
         bounds.push([row.lat, row.lng]);
@@ -104,8 +129,8 @@ export function MapView({ supabase }: { supabase: SupabaseClient }) {
       for (const item of pendingList as Array<{ lat?: number; lng?: number; species?: string }>) {
         if (typeof item.lat !== 'number' || typeof item.lng !== 'number') continue;
         pCount += 1;
-        const m = L.marker([item.lat, item.lng], { icon: pinIcon('#f59e0b') }).bindPopup(
-          `<strong>${item.species || 'Offline Sapling'}</strong><br/>Queued for Sync`
+        const m = L.marker([item.lat, item.lng], { icon: pinIcon('#d97706') }).bindPopup(
+          `<div style="font-size:12.5px;line-height:1.4;"><strong>${escapeHtml(item.species || 'Offline Sapling')}</strong><br/>Queued for Sync</div>`
         );
         cluster.addLayer(m);
         bounds.push([item.lat, item.lng]);
@@ -114,8 +139,13 @@ export function MapView({ supabase }: { supabase: SupabaseClient }) {
       for (const cut of (cutRes.data || []) as CuttingRow[]) {
         if (typeof cut.lat !== 'number' || typeof cut.lng !== 'number') continue;
         cCount += 1;
+        const descLabel = escapeHtml(cut.description || 'Reported incident');
         const m = L.marker([cut.lat, cut.lng], { icon: pinIcon('#dc2626') }).bindPopup(
-          `<strong>Tree-Cutting Alert</strong><br/>${cut.description || 'Reported incident'}`
+          `<div style="min-width:168px;max-width:210px;font-size:12.5px;line-height:1.4;">` +
+            `<strong style="color:#dc2626;">Tree-Cutting Alert</strong><br/>` +
+            `<span>${descLabel}</span>` +
+            safeThumbHtml(cut.photo_url, 'Cutting Alert') +
+            `</div>`
         );
         cluster.addLayer(m);
         bounds.push([cut.lat, cut.lng]);
@@ -131,6 +161,7 @@ export function MapView({ supabase }: { supabase: SupabaseClient }) {
 
     return () => {
       active = false;
+      window.clearTimeout(resizeTimer);
       map.remove();
       mapRef.current = null;
     };
@@ -145,27 +176,47 @@ export function MapView({ supabase }: { supabase: SupabaseClient }) {
         map.removeLayer(geeLayerRef.current);
         geeLayerRef.current = null;
       }
-      setSentinelMsg(null);
+      setSentinelNotice(null);
       return;
     }
 
     let cancelled = false;
-    setSentinelMsg(t(lang, 'map.loading_tiles'));
+    setSentinelNotice({ type: 'info', text: t(lang, 'map.loading_tiles') });
     fetch(`${API_BASE}/greenery-tiles?days=90&max_cloud=20`)
-      .then((r) => r.json())
-      .then((data: { tile_url?: string; url?: string; message?: string }) => {
+      .then(async (r) => {
+        if (!r.ok) {
+          throw new Error(`HTTP ${r.status}`);
+        }
+        return (await r.json()) as { status?: string; tile_url?: string; url?: string; message?: string };
+      })
+      .then((data) => {
         if (cancelled) return;
         const tileUrl = data.tile_url || data.url;
-        if (!tileUrl) {
-          setSentinelMsg(data.message || 'Set GEE_PROJECT, GEE_SERVICE_ACCOUNT & GEE_KEY_JSON in Render.');
+        if (!tileUrl || data.status === 'gee_not_configured' || data.status === 'no_imagery' || data.status === 'error') {
+          setSentinelNotice({
+            type: 'err',
+            text: data.message || t(lang, 'map.sentinel_unavailable'),
+          });
+          setShowSentinel(false);
           return;
         }
         if (geeLayerRef.current) map.removeLayer(geeLayerRef.current);
-        geeLayerRef.current = L.tileLayer(tileUrl, { opacity: 0.62, maxZoom: 18 }).addTo(map);
-        setSentinelMsg('Sentinel-2 NDVI greenery layer active (10 m resolution).');
+        let tileErrCount = 0;
+        const layer = L.tileLayer(tileUrl, { opacity: 0.62, maxZoom: 18 });
+        layer.on('tileerror', () => {
+          tileErrCount += 1;
+          if (!cancelled && tileErrCount === 1) {
+            setSentinelNotice({ type: 'err', text: t(lang, 'map.sentinel_tile_error') });
+          }
+        });
+        geeLayerRef.current = layer.addTo(map);
+        setSentinelNotice({ type: 'info', text: t(lang, 'map.sentinel_active') });
       })
       .catch(() => {
-        if (!cancelled) setSentinelMsg('Could not reach /greenery-tiles on backend.');
+        if (!cancelled) {
+          setSentinelNotice({ type: 'err', text: t(lang, 'map.sentinel_unavailable') });
+          setShowSentinel(false);
+        }
       });
 
     return () => {
@@ -173,14 +224,59 @@ export function MapView({ supabase }: { supabase: SupabaseClient }) {
     };
   }, [showSentinel, lang]);
 
+  const legendItems = [
+    { color: '#1b4332', label: t(lang, 'map.verified'), count: counts.verified },
+    { color: '#d97706', label: t(lang, 'map.pending'), count: counts.pending },
+    { color: '#dc2626', label: t(lang, 'map.cutting'), count: counts.cutting },
+  ];
+
   return (
     <div style={{ display: 'grid', gap: 12 }}>
-      <div className="gw-card" style={{ margin: 0, display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, fontSize: 13 }}>
-          <span><strong style={{ color: '#1b4332' }}>●</strong> {t(lang, 'map.verified')}: <strong>{counts.verified}</strong></span>
-          <span><strong style={{ color: '#d97706' }}>●</strong> {t(lang, 'map.pending')}: <strong>{counts.pending}</strong></span>
-          <span><strong style={{ color: '#dc2626' }}>●</strong> {t(lang, 'map.cutting')}: <strong>{counts.cutting}</strong></span>
+      <div
+        className="gw-card"
+        style={{
+          margin: 0,
+          display: 'flex',
+          flexWrap: 'wrap',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: 10,
+        }}
+      >
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+          <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-secondary)', textTransform: 'uppercase', letterSpacing: 0.4 }}>
+            {t(lang, 'map.legend')}:
+          </span>
+          {legendItems.map((item) => (
+            <span
+              key={item.color}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '4px 10px',
+                borderRadius: 999,
+                background: 'rgba(0,0,0,0.04)',
+                fontSize: 12.5,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <span
+                style={{
+                  width: 10,
+                  height: 10,
+                  borderRadius: '50%',
+                  background: item.color,
+                  display: 'inline-block',
+                  flexShrink: 0,
+                }}
+              />
+              <span>{item.label}:</span>
+              <strong>{item.count}</strong>
+            </span>
+          ))}
         </div>
+
         <button
           type="button"
           className={`gw-btn sm ${showSentinel ? 'primary' : ''}`}
@@ -190,14 +286,14 @@ export function MapView({ supabase }: { supabase: SupabaseClient }) {
         </button>
       </div>
 
-      {sentinelMsg && (
-        <div className="gw-alert info" style={{ margin: 0, fontSize: 13 }}>
-          {sentinelMsg}
+      {sentinelNotice && (
+        <div className={`gw-alert ${sentinelNotice.type === 'err' ? 'err' : 'info'}`} style={{ margin: 0, fontSize: 13 }}>
+          {sentinelNotice.text}
         </div>
       )}
 
       <div className="gw-card" style={{ margin: 0, padding: 8 }}>
-        <div ref={mapElRef} style={{ width: '100%', height: '62vh', minHeight: 380, borderRadius: 10 }} />
+        <div ref={mapElRef} style={{ width: '100%', height: '62vh', minHeight: 340, borderRadius: 10 }} />
       </div>
     </div>
   );
