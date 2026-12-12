@@ -1,3 +1,6 @@
+import { Capacitor } from '@capacitor/core';
+import { Directory, Filesystem } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
 import { jsPDF } from 'jspdf';
 
 export interface CertificateData {
@@ -93,7 +96,7 @@ export function downloadImpactCertificate(data: CertificateData): string {
     { label: 'VERIFIED SAPLINGS', value: String(data.verifiedSaplings) },
     { label: 'TOTAL LOGGED', value: String(data.totalPlanted) },
     { label: 'SURVIVAL RATE', value: `${data.survivalRatePct.toFixed(1)}%` },
-    { label: 'TRUST SCORE', value: `${data.trustScore} / 100` },
+    { label: 'TRUST SCORE', value: data.totalPlanted === 0 ? 'UNRATED' : `${data.trustScore} / 100` },
   ];
 
   const boxW = 54;
@@ -111,7 +114,7 @@ export function downloadImpactCertificate(data: CertificateData): string {
 
     doc.setTextColor(27, 67, 50);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(17);
+    doc.setFontSize(16);
     doc.text(m.value, x + boxW / 2, boxY + 12, { align: 'center' });
 
     doc.setTextColor(107, 114, 128);
@@ -131,6 +134,33 @@ export function downloadImpactCertificate(data: CertificateData): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
-  doc.save(`greenwatch-certificate-${safeSlug || 'volunteer'}.pdf`);
+  const filename = `greenwatch-certificate-${safeSlug || 'volunteer'}.pdf`;
+
+  if (Capacitor.isNativePlatform()) {
+    const base64Pdf = doc.output('datauristring').split(',')[1];
+    void (async () => {
+      try {
+        await Filesystem.writeFile({
+          path: filename,
+          data: base64Pdf,
+          directory: Directory.Cache,
+        });
+        const { uri } = await Filesystem.getUri({
+          path: filename,
+          directory: Directory.Cache,
+        });
+        await Share.share({
+          title: 'GreenWatch Impact Certificate',
+          url: uri,
+          dialogTitle: 'Save or share Impact Certificate PDF',
+        });
+      } catch (err) {
+        console.error('Native PDF share failed:', err);
+      }
+    })();
+    return verificationId;
+  }
+
+  doc.save(filename);
   return verificationId;
 }

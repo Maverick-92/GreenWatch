@@ -370,7 +370,7 @@ export default function App() {
 
           <div className="gw-header-actions">
             <div style={{ display: 'inline-flex', gap: 4 }}>
-              {(['en', 'kn', 'hi'] as LangCode[]).map((code) => (
+              {(['en', 'kn'] as LangCode[]).map((code) => (
                 <button
                   key={code}
                   type="button"
@@ -382,9 +382,9 @@ export default function App() {
               ))}
             </div>
 
-            <span className={`gw-badge ${isOnline ? 'online' : 'offline'}`}>
+            <span className={`gw-badge ${isOnline ? t(lang, 'label.online') : t(lang, 'label.offline')}`}>
               <span className="gw-dot" />
-              {isOnline ? 'Online' : 'Offline'}
+              {isOnline ? t(lang, 'label.online') : t(lang, 'label.offline')}
             </span>
 
             {session && pendingCount > 0 && (
@@ -445,36 +445,11 @@ export default function App() {
 
           {tab === 'drone' && appRole !== 'public' && <DroneAudit />}
 
-          {tab === 'map' && (
-            <div className="gw-card">
-              <h2 className="gw-card-title">Interactive Greenery Map (Track B Slot)</h2>
-              <p className="gw-card-sub" style={{ marginTop: 6 }}>
-                Teammate mounts <code>MapView.tsx</code> here using <code>trees_with_coords</code>,{' '}
-                <code>public_cutting_reports</code>, <code>getPendingSaplings()</code>, MarkerCluster Spiderfy (~5 m pins), and{' '}
-                <code>/greenery-tiles</code>.
-              </p>
-            </div>
-          )}
+          {tab === 'map' && <MapView supabase={supabase} />}
 
-          {tab === 'cutting' && (
-            <div className="gw-card">
-              <h2 className="gw-card-title">Public Illegal Tree-Cutting Alert (Track B Slot)</h2>
-              <p className="gw-card-sub" style={{ marginTop: 6 }}>
-                Free, no-login form. Teammate mounts <code>CuttingAlert.tsx</code> here (uploads to{' '}
-                <code>sapling-photos</code> and inserts into <code>cutting_reports</code> without exposing reporter identity).
-              </p>
-            </div>
-          )}
+          {tab === 'cutting' && <CuttingAlert supabase={supabase} />}
 
-          {tab === 'admin' && appRole === 'ngo_admin' && (
-            <div className="gw-card">
-              <h2 className="gw-card-title">Admin Verification & Exports (Track B Slot)</h2>
-              <p className="gw-card-sub" style={{ marginTop: 6 }}>
-                Locked strictly to <code>ngo_admin</code>. Teammate mounts <code>AdminDashboard.tsx</code> and{' '}
-                <code>exports.ts</code> here (summary stats, duplicate review, Approve toggle, and PDF/CSV export).
-              </p>
-            </div>
-          )}
+          {tab === 'admin' && appRole === 'ngo_admin' && <AdminDashboard supabase={supabase} />}
         </main>
       </div>
 

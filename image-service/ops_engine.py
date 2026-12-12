@@ -54,14 +54,19 @@ _MEM_LURES: List[Dict[str, Any]] = [
 
 def _sb_config() -> tuple[str, str]:
     url = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
-    key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    key = (os.getenv("SUPABASE_SERVICE_ROLE_KEY") or os.getenv("SUPABASE_SECRET_KEY") or "").strip()
     return url, key
 
 
 def _sb_headers(key: str) -> Dict[str, str]:
-    return {
+    headers = {
         "apikey": key,
-        "Authorization": f"Bearer {key}",
+        "Content-Type": "application/json",
+        "Prefer": "return=representation",
+    }
+    if not key.startswith("sb_secret_"):
+        headers["Authorization"] = f"Bearer {key}"
+    return headers",
         "Content-Type": "application/json",
         "Prefer": "return=representation",
     }

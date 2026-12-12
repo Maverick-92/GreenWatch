@@ -4,9 +4,9 @@ import { downloadImpactCertificate } from '../lib/certificate';
 import { downloadCsv } from '../lib/csvExport';
 
 const API_BASE = (
+  import.meta.env.VITE_API_BASE_URL ||
   import.meta.env.VITE_IMAGE_API_URL ||
-  import.meta.env.VITE_API_URL ||
-  'http://localhost:8000'
+  'https://greenwatch-api-6gmf.onrender.com'
 ).replace(/\/$/, '');
 
 const OPS_TOKEN_KEY = 'gw_ops_token';
@@ -34,10 +34,12 @@ interface TrustRow {
   burst_hits: number;
   avg_blur_score: number;
   trust_score: number;
+  trust_tier?: string;
+  requires_manual_review?: boolean;
 }
 
 interface ReminderRow {
-  tree_id: string;
+  tree_id: string | number;
   drive_title: string | null;
   volunteer_name: string | null;
   volunteer_email: string | null;
@@ -56,10 +58,12 @@ interface VolunteerLeaderRow {
   verified_saplings: number;
   verified_alive: number;
   survival_rate_pct: number | null;
+  first_planted_on?: string | null;
+  last_planted_on?: string | null;
 }
 
 interface DriveLeaderRow {
-  drive_id: string;
+  drive_id: string | number;
   area_name: string;
   target_count: number | null;
   total_planted: number;
@@ -69,7 +73,7 @@ interface DriveLeaderRow {
 }
 
 interface NdviSiteRow {
-  drive_id: string;
+  drive_id: string | number;
   area_name: string;
   total_planted: number;
   reported_alive_pct: number;
@@ -99,6 +103,7 @@ export function SuperAdminOverlay({ open, onClose, supabase }: SuperAdminOverlay
 
   const [activeTab, setActiveTab] = useState<AdminTab>('ndvi');
   const [loadingData, setLoadingData] = useState(false);
+  const [runningJob, setRunningJob] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -144,7 +149,7 @@ export function SuperAdminOverlay({ open, onClose, supabase }: SuperAdminOverlay
 
       const firstErr = spRes.error || trRes.error || remRes.error || vbRes.error || dbRes.error;
       if (firstErr) {
-        setDataError(`Supabase view warning: ${firstErr.message} (make sure analytics_views.sql has been run).`);
+        setDataError(`Supabase view warning: ${firstErr.message}`);
       }
     } catch (err) {
       setDataError(err instanceof Error ? err.message : 'Failed to load analytics.');
@@ -192,17 +197,27 @@ export function SuperAdminOverlay({ open, onClose, supabase }: SuperAdminOverlay
     setOperator('');
   }
 
-  function handleIssueCert(v: VolunteerLeaderRow) {
-    const trust = trustRows.find((t) => t.user_id === v.user_id)?.trust_score ?? 100;
-    const certId = downloadImpactCertificate({
-      volunteerName: v.name || 'GreenWatch Volunteer',
-      orgOrUsn: v.org_or_usn,
-      verifiedSaplings: v.verified_saplings,
-      totalPlanted: v.total_planted,
-      survivalRatePct: Number(v.survival_rate_pct ?? 0),
-      trustScore: trust,
-    });
-    setNotice(`Generated PDF certificate (${certId}) for ${v.name || 'Volunteer'}.`);
+  async function handleRunReminderJob() {
+    if (!token) return;
+    setRunningJob(true);
+    setDataError(null);
+    try {
+      const res = await fetch(`${API_BASE}/ops/reminders/run`, {
+        method: 'POST',
+        headers: { 'x-ops-token': token },
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { detail?: string };
+        throw new Error(body.detail || 'Reminder scheduler failed');
+      }
+      const out = (await res.json()) as { flagged_new?: number; auto_resolved?: number };
+      setNotice(`Reminder job complete: ${out.flagged_new ?? 0} newly flagged, ${out.auto_resolved ?? 0} auto-resolved.`);
+      await loadAnalytics(token);
+    } catch (err) {
+      setDataError(err instanceof Error ? err.message : 'Failed to run scheduler');
+    } finally {
+      setRunningJob(false);
+    }
   }
 
   async function exportRawTable(table: 'trees' | 'survival_logs', filename: string) {
@@ -213,6 +228,24 @@ export function SuperAdminOverlay({ open, onClose, supabase }: SuperAdminOverlay
     }
     downloadCsv(filename, data as Record<string, unknown>[]);
     setNotice(`Exported ${data.length} rows from ${table}.`);
+  }
+
+  function handleIssueCert(v: VolunteerLeaderRow) {
+    const trust = trustRows.find((t) => t.user_id === v.user_id)?.trust_score ?? 0;
+    const range =
+      v.first_planted_on && v.last_planted_on
+        ? `${v.first_planted_on} to ${v.last_planted_on}`
+        : null;
+    const certId = downloadImpactCertificate({
+      volunteerName: v.name || 'GreenWatch Volunteer',
+      orgOrUsn: v.org_or_usn,
+      verifiedSaplings: v.verified_saplings,
+      totalPlanted: v.total_planted,
+      survivalRatePct: Number(v.survival_rate_pct ?? 0),
+      trustScore: trust,
+      dateRange: range,
+    });
+    setNotice(`Generated PDF certificate (${certId}) for ${v.name || 'Volunteer'}.`);
   }
 
   if (!open) return null;
@@ -228,15 +261,15 @@ export function SuperAdminOverlay({ open, onClose, supabase }: SuperAdminOverlay
         background: '#0b1411',
         color: '#e6f4ee',
         overflowY: 'auto',
-        padding: '20px 24px 40px',
+        padding: '20px 18px 40px',
         fontFamily: 'system-ui, -apple-system, sans-serif',
       }}
     >
       <div style={{ maxWidth: 1180, margin: '0 auto' }}>
-        {/* Top bar */}
         <div
           style={{
             display: 'flex',
+            flexWrap: 'wrap',
             justifyContent: 'space-between',
             alignItems: 'center',
             gap: 12,
@@ -249,12 +282,12 @@ export function SuperAdminOverlay({ open, onClose, supabase }: SuperAdminOverlay
             <div style={{ fontSize: 11, letterSpacing: 1.4, color: '#52b788', fontWeight: 700 }}>
               GREENWATCH ANALYTICS CONSOLE
             </div>
-            <h2 style={{ margin: '4px 0 0', fontSize: 22 }}>
+            <h2 style={{ margin: '4px 0 0', fontSize: 21 }}>
               Super Admin Dashboard {operator ? `• ${operator}` : ''}
             </h2>
           </div>
 
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
             {token && (
               <>
                 <button
@@ -276,12 +309,11 @@ export function SuperAdminOverlay({ open, onClose, supabase }: SuperAdminOverlay
           </div>
         </div>
 
-        {/* Auth gate */}
         {!token ? (
           <div
             style={{
               maxWidth: 420,
-              margin: '60px auto',
+              margin: '50px auto',
               background: '#111f1a',
               border: '1px solid #1e3a2f',
               borderRadius: 12,
@@ -299,30 +331,11 @@ export function SuperAdminOverlay({ open, onClose, supabase }: SuperAdminOverlay
             )}
             <form onSubmit={handleLogin}>
               <label style={labelStyle}>Operator Username</label>
-              <input
-                style={inputStyle}
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                required
-                autoComplete="username"
-              />
+              <input style={inputStyle} value={username} onChange={(e) => setUsername(e.target.value)} required autoComplete="username" />
               <label style={labelStyle}>Password</label>
-              <input
-                style={inputStyle}
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                autoComplete="current-password"
-              />
+              <input style={inputStyle} type="password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="current-password" />
               <label style={labelStyle}>Passkey</label>
-              <input
-                style={inputStyle}
-                type="password"
-                value={passkey}
-                onChange={(e) => setPasskey(e.target.value)}
-                required
-              />
+              <input style={inputStyle} type="password" value={passkey} onChange={(e) => setPasskey(e.target.value)} required />
               <button
                 type="submit"
                 disabled={authLoading}
@@ -334,10 +347,9 @@ export function SuperAdminOverlay({ open, onClose, supabase }: SuperAdminOverlay
           </div>
         ) : (
           <>
-            {/* KPI strip */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12, marginBottom: 18 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10, marginBottom: 18 }}>
               <StatCard label="Species Tracked" value={String(speciesStats.length)} />
-              <StatCard label="Volunteers Scored" value={String(trustRows.length)} />
+              <StatCard label="Volunteers" value={String(trustRows.length)} />
               <StatCard label="Follow-Ups Due" value={String(reminders.length)} accent={reminders.length > 0 ? '#fbbf24' : '#52b788'} />
               <StatCard label="NDVI Mismatches" value={String(mismatchCount)} accent={mismatchCount > 0 ? '#f87171' : '#52b788'} />
               <StatCard label="Active Drives" value={String(driveBoard.length)} />
@@ -354,14 +366,13 @@ export function SuperAdminOverlay({ open, onClose, supabase }: SuperAdminOverlay
               </div>
             )}
 
-            {/* Tabs */}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 18 }}>
               {(
                 [
                   ['ndvi', 'Satellite NDVI Cross-Check'],
-                  ['species_trust', 'Species Survival & Trust Scores'],
-                  ['reminders_boards', '30/90/180-Day Reminders & Leaderboards'],
-                  ['exports', 'CSV Exports & PDF Certificates'],
+                  ['species_trust', 'Species Survival & Trust'],
+                  ['reminders_boards', 'Reminders & Leaderboards'],
+                  ['exports', 'CSV Exports & Certificates'],
                 ] as const
               ).map(([id, label]) => (
                 <button
@@ -375,13 +386,15 @@ export function SuperAdminOverlay({ open, onClose, supabase }: SuperAdminOverlay
               ))}
             </div>
 
-            {/* Tab 1: NDVI Cross-check */}
             {activeTab === 'ndvi' && (
               <div style={panelStyle}>
-                <h3 style={{ margin: '0 0 12px', fontSize: 16 }}>Satellite NDVI vs. Reported Survival Cross-Check</h3>
+                <h3 style={{ margin: '0 0 8px', fontSize: 16 }}>Satellite NDVI vs. Reported Survival Cross-Check</h3>
+                <p style={{ margin: '0 0 14px', fontSize: 12, color: '#9ca3af' }}>
+                  Sentinel-2 operates at 10 m pixel resolution; NDVI deltas represent a site-level signal across clustered plantations (~60 m radius), not single-sapling verification.
+                </p>
                 {ndviSites.length === 0 ? (
                   <p style={{ color: '#9ca3af', fontSize: 13 }}>
-                    No drive records returned by <code>/ops/ndvi-crosscheck</code> yet. Ensure <code>analytics_views.sql</code> and demo data are loaded in Supabase and <code>SUPABASE_SERVICE_ROLE_KEY</code> is set in <code>image-service/.env</code>.
+                    No drive records returned by <code>/ops/ndvi-crosscheck</code> yet. Verify <code>SUPABASE_URL</code> and <code>SUPABASE_SERVICE_ROLE_KEY</code> in Render.
                   </p>
                 ) : (
                   <div style={{ overflowX: 'auto' }}>
@@ -400,13 +413,13 @@ export function SuperAdminOverlay({ open, onClose, supabase }: SuperAdminOverlay
                       </thead>
                       <tbody>
                         {ndviSites.map((s) => (
-                          <tr key={s.drive_id}>
+                          <tr key={String(s.drive_id)}>
                             <td style={tdStyle}>{s.area_name}</td>
                             <td style={tdStyle}>{s.total_planted}</td>
                             <td style={tdStyle}>{s.reported_alive_pct}%</td>
                             <td style={tdStyle}>{s.ndvi_baseline}</td>
                             <td style={tdStyle}>{s.ndvi_current}</td>
-                            <td style={{ ...tdStyle, color: s.ndvi_delta < 0 ? '#fca5a5' : '#86efac' }}>
+                            <td style={{ ...tdStyle, color: s.ndvi_delta <= 0 ? '#fca5a5' : '#86efac' }}>
                               {s.ndvi_delta >= 0 ? `+${s.ndvi_delta}` : s.ndvi_delta}
                             </td>
                             <td style={tdStyle}>{s.ndvi_source}</td>
@@ -433,7 +446,6 @@ export function SuperAdminOverlay({ open, onClose, supabase }: SuperAdminOverlay
               </div>
             )}
 
-            {/* Tab 2: Species Survival + Volunteer Trust */}
             {activeTab === 'species_trust' && (
               <div style={{ display: 'grid', gap: 18 }}>
                 <div style={panelStyle}>
@@ -478,7 +490,7 @@ export function SuperAdminOverlay({ open, onClose, supabase }: SuperAdminOverlay
                           <th style={thStyle}>USN / Org</th>
                           <th style={thStyle}>Verified / Total</th>
                           <th style={thStyle}>Duplicates</th>
-                          <th style={thStyle}>Geofence Flags</th>
+                          <th style={thStyle}>Geofence</th>
                           <th style={thStyle}>Low Blur</th>
                           <th style={thStyle}>Bursts</th>
                           <th style={thStyle}>Trust Score</th>
@@ -494,8 +506,8 @@ export function SuperAdminOverlay({ open, onClose, supabase }: SuperAdminOverlay
                             <td style={tdStyle}>{r.geofence_flags}</td>
                             <td style={tdStyle}>{r.low_blur_hits}</td>
                             <td style={tdStyle}>{r.burst_hits}</td>
-                            <td style={{ ...tdStyle, fontWeight: 700, color: r.trust_score >= 80 ? '#86efac' : r.trust_score >= 60 ? '#fde68a' : '#fca5a5' }}>
-                              {r.trust_score} / 100
+                            <td style={{ ...tdStyle, fontWeight: 700, color: r.total_uploads === 0 ? '#9ca3af' : r.trust_score >= 80 ? '#86efac' : r.trust_score >= 55 ? '#fde68a' : '#fca5a5' }}>
+                              {r.total_uploads === 0 ? 'Unrated (NEW)' : `${r.trust_score} / 100 (${(r.trust_tier || 'high').toUpperCase()})`}
                             </td>
                           </tr>
                         ))}
@@ -506,11 +518,20 @@ export function SuperAdminOverlay({ open, onClose, supabase }: SuperAdminOverlay
               </div>
             )}
 
-            {/* Tab 3: Reminders & Leaderboards */}
             {activeTab === 'reminders_boards' && (
               <div style={{ display: 'grid', gap: 18 }}>
                 <div style={panelStyle}>
-                  <h3 style={{ margin: '0 0 12px', fontSize: 16 }}>30 / 90 / 180-Day Follow-Up Reminders Due</h3>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 12 }}>
+                    <h3 style={{ margin: 0, fontSize: 16 }}>30 / 90 / 180-Day Follow-Up Reminders Due</h3>
+                    <button
+                      type="button"
+                      disabled={runningJob}
+                      style={btnStyle('#2d6a4f', '#ffffff')}
+                      onClick={() => void handleRunReminderJob()}
+                    >
+                      {runningJob ? 'Running Scheduler...' : 'Run Reminder Job Now'}
+                    </button>
+                  </div>
                   {reminders.length === 0 ? (
                     <p style={{ color: '#9ca3af', fontSize: 13 }}>No overdue follow-up reminders.</p>
                   ) : (
@@ -529,7 +550,7 @@ export function SuperAdminOverlay({ open, onClose, supabase }: SuperAdminOverlay
                         </thead>
                         <tbody>
                           {reminders.map((rem) => (
-                            <tr key={rem.tree_id}>
+                            <tr key={String(rem.tree_id)}>
                               <td style={{ ...tdStyle, fontWeight: 700, color: '#fde68a' }}>Day {rem.milestone_days_due}</td>
                               <td style={tdStyle}>{rem.species || 'Unidentified'}</td>
                               <td style={tdStyle}>{rem.drive_title || '—'}</td>
@@ -545,7 +566,7 @@ export function SuperAdminOverlay({ open, onClose, supabase }: SuperAdminOverlay
                   )}
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 18 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 18 }}>
                   <div style={panelStyle}>
                     <h3 style={{ margin: '0 0 12px', fontSize: 16 }}>Volunteer Leaderboard</h3>
                     <table style={tableStyle}>
@@ -583,7 +604,7 @@ export function SuperAdminOverlay({ open, onClose, supabase }: SuperAdminOverlay
                       </thead>
                       <tbody>
                         {driveBoard.map((d, i) => (
-                          <tr key={d.drive_id}>
+                          <tr key={String(d.drive_id)}>
                             <td style={tdStyle}>{i + 1}</td>
                             <td style={tdStyle}>{d.area_name}</td>
                             <td style={tdStyle}>{d.verified_saplings} / {d.total_planted}</td>
@@ -597,67 +618,28 @@ export function SuperAdminOverlay({ open, onClose, supabase }: SuperAdminOverlay
               </div>
             )}
 
-            {/* Tab 4: CSV Exports & PDF Impact Certificates */}
             {activeTab === 'exports' && (
               <div style={{ display: 'grid', gap: 18 }}>
                 <div style={panelStyle}>
                   <h3 style={{ margin: '0 0 12px', fontSize: 16 }}>CSV Exports</h3>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-                    <button
-                      type="button"
-                      style={btnStyle('#1b4332', '#d8f3dc')}
-                      onClick={() => downloadCsv('greenwatch-species-survival.csv', speciesStats as unknown as Record<string, unknown>[])}
-                    >
-                      Export Species Survival CSV
-                    </button>
-                    <button
-                      type="button"
-                      style={btnStyle('#1b4332', '#d8f3dc')}
-                      onClick={() => downloadCsv('greenwatch-trust-scores.csv', trustRows as unknown as Record<string, unknown>[])}
-                    >
-                      Export Trust Scores CSV
-                    </button>
-                    <button
-                      type="button"
-                      style={btnStyle('#1b4332', '#d8f3dc')}
-                      onClick={() => downloadCsv('greenwatch-followup-reminders.csv', reminders as unknown as Record<string, unknown>[])}
-                    >
-                      Export Reminders CSV
-                    </button>
-                    <button
-                      type="button"
-                      style={btnStyle('#1b4332', '#d8f3dc')}
-                      onClick={() => downloadCsv('greenwatch-volunteer-leaderboard.csv', volunteerBoard as unknown as Record<string, unknown>[])}
-                    >
-                      Export Volunteer Leaderboard CSV
-                    </button>
-                    <button
-                      type="button"
-                      style={btnStyle('#1b4332', '#d8f3dc')}
-                      onClick={() => downloadCsv('greenwatch-drive-leaderboard.csv', driveBoard as unknown as Record<string, unknown>[])}
-                    >
-                      Export Drive Leaderboard CSV
-                    </button>
-                    <button
-                      type="button"
-                      style={btnStyle('#1b4332', '#d8f3dc')}
-                      onClick={() => downloadCsv('greenwatch-ndvi-crosscheck.csv', ndviSites as unknown as Record<string, unknown>[])}
-                    >
-                      Export NDVI Cross-Check CSV
-                    </button>
-                    <button
-                      type="button"
-                      style={btnStyle('#2d6a4f', '#ffffff')}
-                      onClick={() => void exportRawTable('trees', 'greenwatch-plantations-raw.csv')}
-                    >
+                    <button type="button" style={btnStyle('#2d6a4f', '#ffffff')} onClick={() => void exportRawTable('trees', 'greenwatch-plantations-raw.csv')}>
                       Export Raw Plantations (trees) CSV
                     </button>
-                    <button
-                      type="button"
-                      style={btnStyle('#2d6a4f', '#ffffff')}
-                      onClick={() => void exportRawTable('survival_logs', 'greenwatch-survival-logs-raw.csv')}
-                    >
+                    <button type="button" style={btnStyle('#2d6a4f', '#ffffff')} onClick={() => void exportRawTable('survival_logs', 'greenwatch-survival-logs-raw.csv')}>
                       Export Raw Survival Logs CSV
+                    </button>
+                    <button type="button" style={btnStyle('#1b4332', '#d8f3dc')} onClick={() => downloadCsv('greenwatch-species-survival.csv', speciesStats as unknown as Record<string, unknown>[])}>
+                      Species Survival CSV
+                    </button>
+                    <button type="button" style={btnStyle('#1b4332', '#d8f3dc')} onClick={() => downloadCsv('greenwatch-trust-scores.csv', trustRows as unknown as Record<string, unknown>[])}>
+                      Trust Scores CSV
+                    </button>
+                    <button type="button" style={btnStyle('#1b4332', '#d8f3dc')} onClick={() => downloadCsv('greenwatch-followup-reminders.csv', reminders as unknown as Record<string, unknown>[])}>
+                      Reminders CSV
+                    </button>
+                    <button type="button" style={btnStyle('#1b4332', '#d8f3dc')} onClick={() => downloadCsv('greenwatch-ndvi-crosscheck.csv', ndviSites as unknown as Record<string, unknown>[])}>
+                      NDVI Cross-Check CSV
                     </button>
                   </div>
                 </div>
@@ -683,11 +665,7 @@ export function SuperAdminOverlay({ open, onClose, supabase }: SuperAdminOverlay
                             <td style={tdStyle}>{v.verified_saplings}</td>
                             <td style={tdStyle}>{Number(v.survival_rate_pct ?? 0).toFixed(1)}%</td>
                             <td style={tdStyle}>
-                              <button
-                                type="button"
-                                style={btnStyle('#2d6a4f', '#ffffff')}
-                                onClick={() => handleIssueCert(v)}
-                              >
+                              <button type="button" style={btnStyle('#2d6a4f', '#ffffff')} onClick={() => handleIssueCert(v)}>
                                 Download PDF
                               </button>
                             </td>

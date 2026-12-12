@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { downloadImpactCertificate } from '../lib/certificate';
 import { getSavedLang, type LangCode, subscribeLang, t } from '../lib/i18n';
@@ -53,7 +53,7 @@ export function VolunteerRemindersBanner({ supabase, userId, fallbackName }: Pro
           .maybeSingle(),
         supabase
           .from('volunteer_trust_scores')
-          .select('trust_score, trust_tier')
+          .select('trust_score, trust_tier, total_uploads')
           .eq('user_id', userId)
           .maybeSingle(),
       ]);
@@ -94,11 +94,11 @@ export function VolunteerRemindersBanner({ supabase, userId, fallbackName }: Pro
       <div className="gw-card" style={{ margin: 0, display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
         <div>
           <div style={{ fontWeight: 700, fontSize: 15 }}>
-            {stats?.verified_saplings ?? 0} Verified Saplings • {Number(stats?.survival_rate_pct ?? 0).toFixed(1)}% Survival
+            {stats?.verified_saplings ?? 0} {t(lang, 'label.verified_saplings')} • {Number(stats?.survival_rate_pct ?? 0).toFixed(1)}% {t(lang, 'label.survival')}
           </div>
           {trust && (
             <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 2 }}>
-              Trust Score: <strong>{trust.score}/100</strong> ({trust.tier.toUpperCase()} tier)
+              {t(lang, 'label.trust_score')}: {trust.tier === 'new' ? <strong>{t(lang, 'label.unrated')}</strong> : <><strong>{trust.score}/100</strong> ({trust.tier.toUpperCase()})</>}
             </div>
           )}
           {certMsg && <div style={{ fontSize: 12, color: '#1b4332', marginTop: 4 }}>{certMsg}</div>}

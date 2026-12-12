@@ -1,3 +1,4 @@
+import { t, useLang } from '../lib/i18n';
 import { type ChangeEvent, type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import exifr from 'exifr';
 import { compressPhoto } from '../lib/imageCompress';
@@ -32,6 +33,7 @@ function formatEngineSource(source?: string | null): string {
 }
 
 export default function Capture({ userId, onQueueChange }: CaptureProps) {
+  const lang = useLang();
   const [drives, setDrives] = useState<DriveRecord[]>([]);
   const [driveId, setDriveId] = useState<string>('');
   const [file, setFile] = useState<File | null>(null);
@@ -373,8 +375,8 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
             {busy
               ? 'Verifying & Identifying Species...'
               : navigator.onLine
-                ? 'Verify & Log Sapling'
-                : 'Queue Offline for Sync'}
+                ? t(lang, 'cta.verify_log')
+                : t(lang, 'cta.queue_offline')}
           </button>
         </form>
 
@@ -465,7 +467,7 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
 
         <div className="gw-card">
           <div className="gw-card-head" style={{ marginBottom: 10 }}>
-            <h3 className="gw-card-title">Offline Outbox</h3>
+            <h3 className="gw-card-title">{t(lang, 'label.outbox')}</h3>
             <span className={`gw-badge ${queued.length > 0 ? 'warn' : 'neutral'}`}>
               {queued.length} pending
             </span>
