@@ -59,6 +59,18 @@ export interface PendingSurvival {
   created_at: string;
 }
 
+interface StoredSapling extends Omit<PendingSapling, 'photo_blob'> {
+  photo_blob?: Blob;
+  photo_buffer?: ArrayBuffer;
+  photo_type?: string;
+}
+
+interface StoredSurvival extends Omit<PendingSurvival, 'photo_blob'> {
+  photo_blob?: Blob;
+  photo_buffer?: ArrayBuffer;
+  photo_type?: string;
+}
+
 export interface VerifyResult {
   verdict: 'PASS' | 'FLAG_DUPLICATE' | 'FLAG_GEOFENCE' | 'REJECT_BLUR' | 'REJECT_NO_PLANT';
   verification_status?: 'auto_verified' | 'needs_review' | 'rejected';
@@ -115,6 +127,40 @@ async function getDb() {
   });
 }
 
+async function toArrayBuffer(blob: Blob): Promise<ArrayBuffer> {
+  if (typeof blob.arrayBuffer === 'function') {
+    return await blob.arrayBuffer();
+  }
+  return await new Promise<ArrayBuffer>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as ArrayBuffer);
+    reader.onerror = () => reject(reader.error || new Error('Failed to read photo bytes'));
+    reader.readAsArrayBuffer(blob);
+  });
+}
+
+function hydrateSapling(row: StoredSapling): PendingSapling {
+  const { photo_buffer, photo_type, photo_blob, ...rest } = row;
+  const blob =
+    photo_buffer instanceof ArrayBuffer
+      ? new Blob([photo_buffer], { type: photo_type || 'image/jpeg' })
+      : photo_blob instanceof Blob
+        ? photo_blob
+        : new Blob([], { type: photo_type || 'image/jpeg' });
+  return { ...rest, photo_blob: blob };
+}
+
+function hydrateSurvival(row: StoredSurvival): PendingSurvival {
+  const { photo_buffer, photo_type, photo_blob, ...rest } = row;
+  const blob =
+    photo_buffer instanceof ArrayBuffer
+      ? new Blob([photo_buffer], { type: photo_type || 'image/jpeg' })
+      : photo_blob instanceof Blob
+        ? photo_blob
+        : new Blob([], { type: photo_type || 'image/jpeg' });
+  return { ...rest, photo_blob: blob };
+}
+
 export function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const r = 6371000;
   const p1 = (lat1 * Math.PI) / 180;
@@ -129,36 +175,58 @@ export async function queueOfflineSapling(
   item: Omit<PendingSapling, 'client_id' | 'created_at'>
 ): Promise<PendingSapling> {
   const db = await getDb();
-  const record: PendingSapling = {
-    ...item,
+  const { photo_blob, ...rest } = item;
+  const photo_buffer = await toArrayBuffer(photo_blob);
+  const photo_type = photo_blob.type || 'image/jpeg';
+  const stored: StoredSapling = {
+    ...rest,
+    photo_buffer,
+    photo_type,
     client_id: crypto.randomUUID(),
     created_at: new Date().toISOString(),
   };
-  await db.put(SAPLING_STORE, record);
-  return record;
+  await db.put(SAPLING_STORE, stored);
+  return {
+    ...rest,
+    client_id: stored.client_id,
+    created_at: stored.created_at,
+    photo_blob: new Blob([photo_buffer], { type: photo_type }),
+  };
 }
 
 export async function queueOfflineSurvival(
   item: Omit<PendingSurvival, 'client_id' | 'created_at'>
 ): Promise<PendingSurvival> {
   const db = await getDb();
-  const record: PendingSurvival = {
-    ...item,
+  const { photo_blob, ...rest } = item;
+  const photo_buffer = await toArrayBuffer(photo_blob);
+  const photo_type = photo_blob.type || 'image/jpeg';
+  const stored: StoredSurvival = {
+    ...rest,
+    photo_buffer,
+    photo_type,
     client_id: crypto.randomUUID(),
     created_at: new Date().toISOString(),
   };
-  await db.put(SURVIVAL_STORE, record);
-  return record;
+  await db.put(SURVIVAL_STORE, stored);
+  return {
+    ...rest,
+    client_id: stored.client_id,
+    created_at: stored.created_at,
+    photo_blob: new Blob([photo_buffer], { type: photo_type }),
+  };
 }
 
 export async function getPendingSaplings(): Promise<PendingSapling[]> {
   const db = await getDb();
-  return db.getAll(SAPLING_STORE);
+  const rows = (await db.getAll(SAPLING_STORE)) as StoredSapling[];
+  return rows.map(hydrateSapling);
 }
 
 export async function getPendingSurvivals(): Promise<PendingSurvival[]> {
   const db = await getDb();
-  return db.getAll(SURVIVAL_STORE);
+  const rows = (await db.getAll(SURVIVAL_STORE)) as StoredSurvival[];
+  return rows.map(hydrateSurvival);
 }
 
 export async function getPendingTotalCount(): Promise<number> {
@@ -193,9 +261,11 @@ async function verifyPhotoWithApi(
     form.append('geofence_radius_m', String(geofenceRadiusM));
   }
 
-  const res = await fetch(`${API_BASE_URL}/verify-photo`, { method: 'POST', body: form });
+  const baseUrl = API_BASE_URL.replace(/\/+$/, '');
+  const res = await fetch(`${baseUrl}/verify-photo`, { method: 'POST', body: form });
   if (!res.ok) {
-    throw new Error(`Photo verification API error (${res.status})`);
+    const detail = await res.text().catch(() => '');
+    throw new Error(`Photo verification API error (${res.status})${detail ? `: ${detail.slice(0, 140)}` : ''}`);
   }
   return (await res.json()) as VerifyResult;
 }
@@ -232,6 +302,8 @@ export async function submitSaplingOnline(params: {
   photoName: string;
 }): Promise<UploadOutcome> {
   const clientId = params.clientId || crypto.randomUUID();
+  const memBytes = await toArrayBuffer(params.photoBlob);
+  const memBlob = new Blob([memBytes], { type: params.photoBlob.type || 'image/jpeg' });
 
   // 1. Fetch existing hashes for pHash duplicate screening
   const { data: hashRows } = await supabase
@@ -247,7 +319,7 @@ export async function submitSaplingOnline(params: {
 
   // 2. Run FastAPI blur + ExG foliage + dual species ID + pHash + EXIF screening
   const cv = await verifyPhotoWithApi(
-    params.photoBlob,
+    memBlob,
     params.photoName,
     existingHashes,
     params.driveLat,
@@ -262,7 +334,7 @@ export async function submitSaplingOnline(params: {
       cv,
       message:
         cv.rejection_reason ||
-        `Photo rejected as blurry (score ${cv.blur_score} < 100). Please retake a sharp photo.`,
+        `Photo rejected as blurry (score ${cv.blur_score} < 50). Please retake a sharp photo.`,
     };
   }
 
@@ -278,7 +350,7 @@ export async function submitSaplingOnline(params: {
   }
 
   // 3. Upload verified photo to Supabase Storage
-  const photoUrl = await uploadPhotoToStorage('trees', clientId, params.photoBlob, params.photoName);
+  const photoUrl = await uploadPhotoToStorage('trees', clientId, memBlob, params.photoName);
 
   // 4. Compute geofence fallback if GPS came from live_gps rather than EXIF
   let distanceM = cv.distance_from_drive_m;
@@ -350,6 +422,8 @@ export async function submitSurvivalOnline(params: {
   photoName: string;
 }): Promise<UploadOutcome> {
   const clientId = params.clientId || crypto.randomUUID();
+  const memBytes = await toArrayBuffer(params.photoBlob);
+  const memBlob = new Blob([memBytes], { type: params.photoBlob.type || 'image/jpeg' });
 
   const [{ data: treeRow }, { data: survivalRows }] = await Promise.all([
     supabase.from('trees').select('image_phash').eq('id', params.treeId).maybeSingle(),
@@ -370,17 +444,17 @@ export async function submitSurvivalOnline(params: {
   }
 
   // Note: Only enforce blur on survival checks so 'Dead' brown saplings aren't rejected by ExG green check
-  const cv = await verifyPhotoWithApi(params.photoBlob, params.photoName, existingHashes, null, null, 500);
+  const cv = await verifyPhotoWithApi(memBlob, params.photoName, existingHashes, null, null, 500);
   if (cv.is_blurry) {
     return {
       ok: false,
       rejected: true,
       cv,
-      message: `Survival photo rejected as blurry (score ${cv.blur_score} < 100). Retake clearly.`,
+      message: `Survival photo rejected as blurry (score ${cv.blur_score} < 50). Retake clearly.`,
     };
   }
 
-  const photoUrl = await uploadPhotoToStorage('survival', clientId, params.photoBlob, params.photoName);
+  const photoUrl = await uploadPhotoToStorage('survival', clientId, memBlob, params.photoName);
 
   const { error } = await supabase.from('survival_logs').upsert(
     {

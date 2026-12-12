@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 import io
 import json
 import math
@@ -13,7 +13,7 @@ from species_engine import identify_species
 
 router = APIRouter(tags=["CV Anti-Fraud"])
 
-BLUR_THRESHOLD = 100.0
+BLUR_THRESHOLD = 50.0
 DUPLICATE_MAX_BITS = 8
 MIN_FOLIAGE_PCT = 3.5
 
@@ -42,7 +42,7 @@ def compute_foliage_pct(img_bgr: np.ndarray) -> float:
     exg = 2.0 * g - r - b
     vari = np.clip((g - r) / (g + r - b + 1e-6), -1.0, 1.0)
     mask = (exg > 0.06) & (vari > 0.0) & (g > 0.12)
-    return round(float(np.mean(mask) * 100.0), 2)
+    return round(float(np.mean(mask) * 50.0), 2)
 
 
 def compute_phash(gray_img: np.ndarray) -> str:
