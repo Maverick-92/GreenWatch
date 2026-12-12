@@ -66,10 +66,7 @@ def _sb_headers(key: str) -> Dict[str, str]:
     }
     if not key.startswith("sb_secret_"):
         headers["Authorization"] = f"Bearer {key}"
-    return headers",
-        "Content-Type": "application/json",
-        "Prefer": "return=representation",
-    }
+    return headers
 
 
 def _sb_insert(table: str, row: Dict[str, Any]) -> bool:

@@ -64,10 +64,7 @@ export function MapView({ supabase }: { supabase: SupabaseClient }) {
     }).addTo(map);
     mapRef.current = map;
 
-    const clusterFactory = (L as unknown as {
-      markerClusterGroup: (opts?: Record<string, unknown>) => L.FeatureGroup;
-    }).markerClusterGroup;
-    const cluster = clusterFactory({
+    const cluster = L.markerClusterGroup({
       spiderfyOnMaxZoom: true,
       showCoverageOnHover: false,
       maxClusterRadius: 28,

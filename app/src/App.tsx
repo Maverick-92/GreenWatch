@@ -1,3 +1,6 @@
+import { MapView } from './pages/MapView';
+import { CuttingAlert } from './pages/CuttingAlert';
+import { AdminDashboard } from './pages/AdminDashboard';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './lib/supabaseClient';
