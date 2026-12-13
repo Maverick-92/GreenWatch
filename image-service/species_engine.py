@@ -135,7 +135,7 @@ def _call_gemini(jpeg_bytes: bytes, api_key: str) -> Dict[str, Any]:
 
     errors: List[str] = []
     for model in GEMINI_MODELS:
-        url = f"[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/){model}:generateContent"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         try:
             resp = requests.post(
                 url,
