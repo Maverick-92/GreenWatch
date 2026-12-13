@@ -7,7 +7,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 import requests
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
 router = APIRouter(prefix="/ops", tags=["Super Admin Ops"])

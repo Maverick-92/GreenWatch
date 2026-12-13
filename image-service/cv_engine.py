@@ -1,12 +1,15 @@
-import asyncio
+﻿import asyncio
 import io
 import json
 import math
-from typing import Optional
+import os
+import time
+from typing import Any, Dict, Optional, Tuple
 
 import cv2
 import numpy as np
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+import requests
+from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from PIL import Image
 
 from species_engine import identify_species
@@ -17,9 +20,33 @@ BLUR_THRESHOLD = 50.0
 DUPLICATE_MAX_BITS = 8
 MIN_FOLIAGE_PCT = 3.5
 
-MAX_UPLOAD_BYTES = 12 * 1024 * 1024  # 12 MB hard limit for Render 512 MB RAM safety
+MAX_UPLOAD_BYTES = 12 * 1024 * 1024
 AI_MAX_DIM = 1024
-_CV_SEMAPHORE = asyncio.Semaphore(2)  # Cap concurrent full-frame decodes in RAM
+_CV_SEMAPHORE = asyncio.Semaphore(2)
+_GEO_CACHE: Dict[Tuple[float, float], Tuple[float, Dict[str, Any]]] = {}
+
+_FACE_CASCADE = None
+try:
+    cascade_path = os.path.join(cv2.data.haarcascades, "haarcascade_frontalface_default.xml")
+    if os.path.exists(cascade_path):
+        _FACE_CASCADE = cv2.CascadeClassifier(cascade_path)
+except Exception:
+    _FACE_CASCADE = None
+
+
+def detect_faces_local(gray_img: np.ndarray) -> int:
+    if _FACE_CASCADE is None:
+        return 0
+    try:
+        h, w = gray_img.shape[:2]
+        scale = 640.0 / max(w, h, 1)
+        small = cv2.resize(gray_img, (max(1, int(w * scale)), max(1, int(h * scale))))
+        faces = _FACE_CASCADE.detectMultiScale(
+            small, scaleFactor=1.15, minNeighbors=6, minSize=(36, 36)
+        )
+        return int(len(faces))
+    except Exception:
+        return 0
 
 
 def compute_blur_score(img_bgr: np.ndarray) -> float:
@@ -33,7 +60,6 @@ def compute_blur_score(img_bgr: np.ndarray) -> float:
 
 
 def compute_foliage_pct(img_bgr: np.ndarray) -> float:
-    """Fast RGB vegetation coverage check (ExG + VARI) before calling external APIs."""
     h, w = img_bgr.shape[:2]
     scale = 640.0 / max(w, h, 1)
     small = cv2.resize(img_bgr, (max(1, int(w * scale)), max(1, int(h * scale)))).astype(np.float32) / 255.0
@@ -42,7 +68,7 @@ def compute_foliage_pct(img_bgr: np.ndarray) -> float:
     exg = 2.0 * g - r - b
     vari = np.clip((g - r) / (g + r - b + 1e-6), -1.0, 1.0)
     mask = (exg > 0.06) & (vari > 0.0) & (g > 0.12)
-    return round(float(np.mean(mask) * 50.0), 2)
+    return round(float(np.mean(mask) * 100.0), 2)
 
 
 def compute_phash(gray_img: np.ndarray) -> str:
@@ -91,16 +117,28 @@ def _dms_to_decimal(dms, ref: str) -> Optional[float]:
 
 
 def extract_exif_gps(raw_bytes: bytes) -> dict:
-    result = {"has_exif_gps": False, "lat": None, "lng": None, "timestamp": None}
+    result = {
+        "has_exif_gps": False,
+        "has_camera_exif": False,
+        "camera_make": None,
+        "lat": None,
+        "lng": None,
+        "timestamp": None,
+    }
     try:
         with Image.open(io.BytesIO(raw_bytes)) as pil_img:
             exif = pil_img.getexif()
             if not exif:
                 return result
+            make = exif.get(271)
+            model = exif.get(272)
             exif_ifd = exif.get_ifd(0x8769)
             ts = (exif_ifd.get(36867) if exif_ifd else None) or exif.get(306)
             if ts:
                 result["timestamp"] = str(ts)
+            if make or model:
+                result["has_camera_exif"] = True
+                result["camera_make"] = f"{make or ''} {model or ''}".strip()
             gps_ifd = exif.get_ifd(0x8825)
             if gps_ifd and 2 in gps_ifd and 4 in gps_ifd:
                 lat = _dms_to_decimal(gps_ifd[2], gps_ifd.get(1, "N"))
@@ -150,7 +188,6 @@ def _encode_ai_jpeg(img_bgr: np.ndarray, max_dim: int = AI_MAX_DIM) -> bytes:
 
 
 def _run_local_cv(raw: bytes, stored_hashes: list, drive_lat: Optional[float], drive_lng: Optional[float], geofence_radius_m: float) -> dict:
-    """Decode once in worker thread, extract all features, then release full-res arrays."""
     img = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
     if img is None:
         raise ValueError("Invalid image file")
@@ -158,6 +195,7 @@ def _run_local_cv(raw: bytes, stored_hashes: list, drive_lat: Optional[float], d
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     blur_score = round(compute_blur_score(img), 2)
     is_blurry = blur_score < BLUR_THRESHOLD
+    faces_detected = detect_faces_local(gray)
 
     foliage_pct = compute_foliage_pct(img)
     has_foliage = foliage_pct >= MIN_FOLIAGE_PCT
@@ -188,12 +226,13 @@ def _run_local_cv(raw: bytes, stored_hashes: list, drive_lat: Optional[float], d
         out_of_drive_zone = distance_from_drive_m > geofence_radius_m
 
     ai_jpeg = None
-    if not is_blurry and has_foliage:
+    if not is_blurry and has_foliage and faces_detected == 0:
         ai_jpeg = _encode_ai_jpeg(img)
 
     return {
         "blur_score": blur_score,
         "is_blurry": is_blurry,
+        "faces_detected": faces_detected,
         "foliage_pct": foliage_pct,
         "has_foliage": has_foliage,
         "photo_phash": photo_phash,
@@ -205,6 +244,50 @@ def _run_local_cv(raw: bytes, stored_hashes: list, drive_lat: Optional[float], d
         "out_of_drive_zone": out_of_drive_zone,
         "ai_jpeg": ai_jpeg,
     }
+
+
+@router.get("/reverse-geocode")
+def reverse_geocode(
+    lat: float = Query(..., ge=-90, le=90),
+    lng: float = Query(..., ge=-180, le=180),
+):
+    key = (round(lat, 4), round(lng, 4))
+    now = time.time()
+    cached = _GEO_CACHE.get(key)
+    if cached and cached[0] > now:
+        return cached[1]
+
+    url = "https:" + "//nominatim.openstreetmap.org/reverse"
+    place_name = f"{lat:.4f}, {lng:.4f}"
+    short_area = "Bengaluru"
+    try:
+        r = requests.get(
+            url,
+            params={"format": "jsonv2", "lat": lat, "lon": lng, "zoom": 16, "addressdetails": 1},
+            headers={"User-Agent": "GreenWatch-RNSIT/1.0 (urban-forestry-audit)"},
+            timeout=6,
+        )
+        if r.ok:
+            data = r.json()
+            addr = data.get("address") or {}
+            parts = [
+                addr.get("road") or addr.get("amenity") or addr.get("university") or addr.get("park"),
+                addr.get("neighbourhood") or addr.get("suburb") or addr.get("village") or addr.get("residential"),
+                addr.get("city") or addr.get("town") or addr.get("state_district"),
+            ]
+            clean_parts = [p for p in dict.fromkeys(parts) if p]
+            if clean_parts:
+                place_name = ", ".join(clean_parts[:3])
+                short_area = clean_parts[0]
+            elif data.get("display_name"):
+                place_name = ", ".join(data["display_name"].split(",")[:3]).strip()
+                short_area = place_name.split(",")[0].strip()
+    except Exception:
+        pass
+
+    result = {"lat": lat, "lng": lng, "place_name": place_name, "short_area": short_area}
+    _GEO_CACHE[key] = (now + 24 * 3600, result)
+    return result
 
 
 @router.post("/verify-photo")
@@ -237,14 +320,14 @@ async def verify_photo(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
-    # Release original multi-MB upload bytes before waiting on external AI APIs
     del raw
     ai_jpeg = local.pop("ai_jpeg")
 
-    # Gate 2: Only call Pl@ntNet + Gemini if sharpness & OpenCV foliage gate pass
     if local["is_blurry"]:
         species_info = {
             "is_plant": False,
+            "contains_people": False,
+            "is_authentic": False,
             "species_common": None,
             "species_scientific": None,
             "species_confidence": 0.0,
@@ -252,9 +335,23 @@ async def verify_photo(
             "needs_species_review": False,
             "rejection_reason": f"Photo is too blurry (sharpness {local['blur_score']} < {BLUR_THRESHOLD}). Hold steady and retake.",
         }
+    elif local["faces_detected"] > 0:
+        species_info = {
+            "is_plant": False,
+            "contains_people": True,
+            "is_authentic": False,
+            "species_common": None,
+            "species_scientific": None,
+            "species_confidence": 0.0,
+            "species_source": "opencv_face_gate",
+            "needs_species_review": False,
+            "rejection_reason": "People or faces detected in photo. Please photograph only the sapling in the ground.",
+        }
     elif not local["has_foliage"]:
         species_info = {
             "is_plant": False,
+            "contains_people": False,
+            "is_authentic": False,
             "species_common": None,
             "species_scientific": None,
             "species_confidence": 0.0,
@@ -267,9 +364,13 @@ async def verify_photo(
 
     is_plant = bool(species_info.get("is_plant", False))
     rejection_reason = species_info.get("rejection_reason")
+    missing_camera_exif = not bool(local["exif_gps"].get("has_camera_exif"))
 
     if local["is_blurry"]:
         verdict = "REJECT_BLUR"
+        verification_status = "rejected"
+    elif species_info.get("contains_people"):
+        verdict = "REJECT_PEOPLE"
         verification_status = "rejected"
     elif not is_plant:
         verdict = "REJECT_NO_PLANT"
@@ -279,6 +380,9 @@ async def verify_photo(
         verification_status = "needs_review"
     elif local["out_of_drive_zone"]:
         verdict = "FLAG_GEOFENCE"
+        verification_status = "needs_review"
+    elif missing_camera_exif:
+        verdict = "FLAG_NO_EXIF"
         verification_status = "needs_review"
     elif species_info.get("needs_species_review"):
         verdict = "PASS"

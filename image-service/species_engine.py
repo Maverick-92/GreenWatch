@@ -15,15 +15,16 @@ try:
 except ImportError:
     pass
 
-PLANTNET_URL = "https://my-api.plantnet.org/v2/identify/all"
+PLANTNET_URL = "https:" + "//my-api.plantnet.org/v2/identify/all"
+GEMINI_HOST = "https:" + "//generativelanguage.googleapis.com/v1beta/models"
 GEMINI_MODELS: List[str] = list(
     dict.fromkeys(
         m
         for m in [
             os.getenv("GEMINI_MODEL", "").strip(),
-            "gemini-3.5-flash-lite",
-            "gemini-3.6-flash",
-            "gemini-3.8-flash",
+            "gemini-2.5-flash",
+            "gemini-2.5-flash-lite",
+            "gemini-2.0-flash",
         ]
         if m
     )
@@ -31,7 +32,6 @@ GEMINI_MODELS: List[str] = list(
 
 
 def _prepare_jpeg(raw_bytes: bytes, max_side: int = 1280) -> bytes:
-    """Normalize any phone photo (PNG/WEBP/huge JPEG) into a fast ~1280px RGB JPEG."""
     with Image.open(io.BytesIO(raw_bytes)) as img:
         w, h = img.size
         longest = max(w, h)
@@ -101,17 +101,21 @@ def _call_gemini(jpeg_bytes: bytes, api_key: str) -> Dict[str, Any]:
         return {"ok": False, "reason": "no_key"}
 
     prompt = (
-        "You are a botanical verification assistant for an urban tree plantation app in India (Bengaluru). "
-        "Inspect this photo carefully.\n"
-        "1. First decide if the main subject is a real living plant, sapling, seedling, flower, or tree "
-        "(NOT a green cloth, bottle, drawing, grid, screen, keyboard, shoe, plastic plant, or blurry wall).\n"
-        "2. If it IS a real plant/sapling, identify the most likely species (prefer common Indian plantation "
-        "species like Neem, Pongamia/Honge, Peepal, Banyan, Ashoka, Rain Tree, Mahogany, Mango, Jamun, "
-        "Tamarind, Gulmohar, Teak, Bamboo, etc. when visually consistent).\n"
+        "You are a strict anti-fraud botanical auditor for an outdoor urban tree plantation app in Bengaluru, India.\n"
+        "Inspect this image carefully and check ALL four rules:\n"
+        "1. PEOPLE / FACES: Are any human faces, selfies, or group photos of people visible? Set contains_people_or_faces=true if any person's face or group of people is in the frame.\n"
+        "2. REAL PLANT: Is the main subject a real living plant, sapling, or tree (NOT a cloth, drawing, pattern, plastic plant, bottle, or screen)?\n"
+        "3. AUTHENTIC OUTDOOR FIELD SAPLING: Set is_authentic_outdoor_sapling=false if this looks like:\n"
+        "   - an indoor decorative houseplant / tabletop pot (e.g., Money Plant / Pothos in a glass jar or ceramic pot indoors),\n"
+        "   - a stock photo, watermarked photo, studio/catalog photo, or Google-downloaded promotional image,\n"
+        "   - a photograph of a laptop/phone screen or printed picture.\n"
+        "   Set is_authentic_outdoor_sapling=true ONLY for genuine outdoor/nursery field photos of saplings or trees.\n"
+        "4. SPECIES ID: Identify the species (prefer common Indian species like Neem, Pongamia/Honge, Peepal, Banyan, Ashoka, Rain Tree, Mahogany, Mango, Jamun, Tamarind, Gulmohar, Teak, Bamboo, Hibiscus, etc. when consistent).\n"
         "Return ONLY valid JSON with these exact keys:\n"
-        '{"is_plant": true/false, "common_name": "string or null", '
-        '"scientific_name": "string or null", "confidence": 0.0 to 1.0, '
-        '"object_seen": "short 3-6 word description"}'
+        '{"contains_people_or_faces": true/false, "is_plant": true/false, '
+        '"is_authentic_outdoor_sapling": true/false, "fraud_reason": "short reason or null", '
+        '"common_name": "string or null", "scientific_name": "string or null", '
+        '"confidence": 0.0 to 1.0, "object_seen": "short 3-6 word description"}'
     )
     payload = {
         "contents": [
@@ -129,13 +133,12 @@ def _call_gemini(jpeg_bytes: bytes, api_key: str) -> Dict[str, Any]:
         ],
         "generationConfig": {
             "responseMimeType": "application/json",
-            "thinkingConfig": {"thinkingLevel": "minimal"},
         },
     }
 
     errors: List[str] = []
     for model in GEMINI_MODELS:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        url = f"{GEMINI_HOST}/{model}:generateContent"
         try:
             resp = requests.post(
                 url,
@@ -156,7 +159,10 @@ def _call_gemini(jpeg_bytes: bytes, api_key: str) -> Dict[str, Any]:
             return {
                 "ok": True,
                 "model": model,
+                "contains_people_or_faces": bool(parsed.get("contains_people_or_faces", False)),
                 "is_plant": bool(parsed.get("is_plant", True)),
+                "is_authentic_outdoor_sapling": bool(parsed.get("is_authentic_outdoor_sapling", True)),
+                "fraud_reason": parsed.get("fraud_reason") or None,
                 "common_name": parsed.get("common_name") or "",
                 "scientific_name": parsed.get("scientific_name") or "",
                 "score": round(float(parsed.get("confidence") or 0.0), 4),
@@ -175,13 +181,14 @@ def _same_genus(sci_a: Optional[str], sci_b: Optional[str]) -> bool:
 
 
 def identify_species(raw_bytes: bytes) -> Dict[str, Any]:
-    """Run Pl@ntNet v2 and Gemini in parallel and arbitrate the best match."""
     pn_key = os.getenv("PLANTNET_API_KEY", "").strip()
     gm_key = os.getenv("GEMINI_API_KEY", "").strip()
 
     if not pn_key and not gm_key:
         return {
             "is_plant": True,
+            "contains_people": False,
+            "is_authentic": True,
             "species_common": "Unidentified Sapling",
             "species_scientific": None,
             "species_confidence": 0.0,
@@ -200,12 +207,29 @@ def identify_species(raw_bytes: bytes) -> Dict[str, Any]:
 
     details = {"plantnet": pn, "gemini": gm}
 
-    # 1. Hard fake-plant catch: Gemini says NOT a plant AND Pl@ntNet has no strong match
+    # 1. Hard reject if people / faces / group photos are present
+    if gm.get("ok") and gm.get("contains_people_or_faces"):
+        return {
+            "is_plant": False,
+            "contains_people": True,
+            "is_authentic": False,
+            "species_common": None,
+            "species_scientific": None,
+            "species_confidence": 0.0,
+            "species_source": "gemini_reject_people",
+            "needs_species_review": False,
+            "rejection_reason": "People or faces detected in photo. Please photograph only the sapling in the ground.",
+            "engine_details": details,
+        }
+
+    # 2. Hard fake-plant catch: Gemini says NOT a plant
     pn_score = pn.get("score", 0.0) if pn.get("ok") else 0.0
-    if gm.get("ok") and not gm.get("is_plant") and gm.get("score", 0.0) >= 0.65 and pn_score < 0.35:
+    if gm.get("ok") and not gm.get("is_plant") and gm.get("score", 0.0) >= 0.55 and pn_score < 0.35:
         seen = gm.get("object_seen") or "non-plant object"
         return {
             "is_plant": False,
+            "contains_people": False,
+            "is_authentic": False,
             "species_common": None,
             "species_scientific": None,
             "species_confidence": 0.0,
@@ -215,14 +239,31 @@ def identify_species(raw_bytes: bytes) -> Dict[str, Any]:
             "engine_details": details,
         }
 
+    # 3. Hard reject stock/Google/screen/indoor potted houseplant photos
+    if gm.get("ok") and not gm.get("is_authentic_outdoor_sapling"):
+        reason = gm.get("fraud_reason") or "Indoor potted houseplant, stock photo, or screen capture detected"
+        return {
+            "is_plant": False,
+            "contains_people": False,
+            "is_authentic": False,
+            "species_common": gm.get("common_name") or None,
+            "species_scientific": gm.get("scientific_name") or None,
+            "species_confidence": gm.get("score", 0.0),
+            "species_source": "gemini_reject_fraud",
+            "needs_species_review": False,
+            "rejection_reason": f"Rejected: {reason}. Capture a live outdoor photo of the planted sapling.",
+            "engine_details": details,
+        }
+
     pn_valid = pn.get("ok") and pn.get("is_plant") and bool(pn.get("scientific_name"))
     gm_valid = gm.get("ok") and gm.get("is_plant") and bool(gm.get("common_name") or gm.get("scientific_name"))
 
-    # 2. Both agree on genus -> Consensus Match
     if pn_valid and gm_valid and _same_genus(pn.get("scientific_name"), gm.get("scientific_name")):
         best_conf = round(min(0.99, max(pn["score"], gm["score"]) + 0.08), 4)
         return {
             "is_plant": True,
+            "contains_people": False,
+            "is_authentic": True,
             "species_common": gm["common_name"] or pn["common_name"],
             "species_scientific": pn["scientific_name"],
             "species_confidence": best_conf,
@@ -232,10 +273,11 @@ def identify_species(raw_bytes: bytes) -> Dict[str, Any]:
             "engine_details": details,
         }
 
-    # 3. Pl@ntNet confident botanical match
     if pn_valid and pn["score"] >= 0.30:
         return {
             "is_plant": True,
+            "contains_people": False,
+            "is_authentic": True,
             "species_common": pn["common_name"],
             "species_scientific": pn["scientific_name"],
             "species_confidence": pn["score"],
@@ -245,10 +287,11 @@ def identify_species(raw_bytes: bytes) -> Dict[str, Any]:
             "engine_details": details,
         }
 
-    # 4. Gemini handles young nursery saplings where Pl@ntNet scores low
     if gm_valid and gm["score"] >= 0.45:
         return {
             "is_plant": True,
+            "contains_people": False,
+            "is_authentic": True,
             "species_common": gm["common_name"] or gm["scientific_name"],
             "species_scientific": gm["scientific_name"] or None,
             "species_confidence": gm["score"],
@@ -258,10 +301,11 @@ def identify_species(raw_bytes: bytes) -> Dict[str, Any]:
             "engine_details": details,
         }
 
-    # 5. Weak Pl@ntNet match -> accept as sapling, flag for optional check
     if pn_valid and pn["score"] > 0.05:
         return {
             "is_plant": True,
+            "contains_people": False,
+            "is_authentic": True,
             "species_common": pn["common_name"],
             "species_scientific": pn["scientific_name"],
             "species_confidence": pn["score"],
@@ -271,9 +315,10 @@ def identify_species(raw_bytes: bytes) -> Dict[str, Any]:
             "engine_details": details,
         }
 
-    # 6. Graceful fallback if both APIs timed out or hit quota (trust OpenCV gate)
     return {
         "is_plant": True,
+        "contains_people": False,
+        "is_authentic": True,
         "species_common": "Unidentified Sapling",
         "species_scientific": None,
         "species_confidence": 0.0,
