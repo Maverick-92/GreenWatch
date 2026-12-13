@@ -268,6 +268,21 @@ export default function App() {
     );
   }
 
+  if (showCreateDrive && session && appRole === 'ngo_admin') {
+    return (
+      <CreateDrive
+        supabase={supabase}
+        organizerId={session.user.id}
+        onBack={() => setShowCreateDrive(false)}
+        onCreated={() => {
+          setShowCreateDrive(false);
+          setDrivesVersion((v) => v + 1);
+          setSyncNotice('New plantation drive created and live across the system.');
+        }}
+      />
+    );
+  }
+
   return (
     <div className="gw-layout">
       <aside className="gw-sidebar">
