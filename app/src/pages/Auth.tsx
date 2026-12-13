@@ -32,19 +32,24 @@ export default function Auth({
   onCancel,
 }: AuthProps) {
   const lang = useLang();
-  const [mode, setMode] = useState<'login' | 'signup' | 'verify_otp'>(initialMode);
+  const [mode, setMode] = useState<'login' | 'signup' | 'check_email'>(initialMode);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<'volunteer' | 'ngo_admin'>(initialRole);
   const [orgOrUsn, setOrgOrUsn] = useState('');
   const [phone, setPhone] = useState('');
-  const [otpCode, setOtpCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<{ type: 'ok' | 'danger' | 'info'; text: string } | null>(null);
 
   const normalizedUsn = orgOrUsn.trim().toUpperCase();
   const isUsnValid = USN_REGEX.test(normalizedUsn);
+
+  function getRedirectUrl() {
+    return Capacitor.isNativePlatform()
+      ? 'com.rnsit.greenwatch://login-callback'
+      : window.location.origin;
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -90,12 +95,11 @@ export default function Auth({
       setLoading(true);
       try {
         const finalOrgOrUsn = role === 'volunteer' ? normalizedUsn : orgOrUsn.trim();
-        const isNative = Capacitor.isNativePlatform();
         const { data, error } = await supabase.auth.signUp({
           email: cleanEmail,
           password,
           options: {
-            emailRedirectTo: isNative ? 'com.rnsit.greenwatch://login-callback' : window.location.origin,
+            emailRedirectTo: getRedirectUrl(),
             data: {
               name: cleanName,
               role,
@@ -121,11 +125,10 @@ export default function Auth({
           }
           onAuthSuccess();
         } else {
-          setOtpCode('');
-          setMode('verify_otp');
+          setMode('check_email');
           setMessage({
             type: 'info',
-            text: `We sent a 6-digit verification code to ${cleanEmail}. Enter it below to activate your account.`,
+            text: `Confirmation link sent to ${cleanEmail}. Open your inbox (or Spam), tap "Confirm email address", then return here.`,
           });
         }
       } catch (err) {
@@ -145,10 +148,10 @@ export default function Auth({
       });
       if (error) {
         if (/email not confirmed/i.test(error.message)) {
-          setMode('verify_otp');
+          setMode('check_email');
           setMessage({
             type: 'info',
-            text: 'Your email is not verified yet. Enter the 6-digit code sent to your inbox or tap Resend Code.',
+            text: 'Your email is not confirmed yet. Tap the confirmation link in your inbox or resend it below.',
           });
           return;
         }
@@ -162,23 +165,30 @@ export default function Auth({
     }
   }
 
-  async function handleVerifyOtp(e: FormEvent) {
-    e.preventDefault();
+  async function handleConfirmedSignIn() {
     const cleanEmail = email.trim().toLowerCase();
-    const cleanToken = otpCode.replace(/\D/g, '');
-    if (cleanToken.length < 6) {
-      setMessage({ type: 'danger', text: 'Enter the 6-digit verification code sent to your email.' });
+    if (!password) {
+      setMode('login');
+      setMessage({ type: 'info', text: 'Enter your password to sign in.' });
       return;
     }
     setLoading(true);
     setMessage(null);
     try {
-      const { data, error } = await supabase.auth.verifyOtp({
+      const { data, error } = await supabase.auth.signInWithPassword({
         email: cleanEmail,
-        token: cleanToken,
-        type: 'signup',
+        password,
       });
-      if (error) throw error;
+      if (error) {
+        if (/email not confirmed/i.test(error.message)) {
+          setMessage({
+            type: 'danger',
+            text: 'Email not confirmed yet. Open the email from Supabase, tap "Confirm email address", and try again.',
+          });
+          return;
+        }
+        throw error;
+      }
       if (data.user) {
         const cleanPhone = normalizeIndianPhone(phone);
         const finalOrgOrUsn = role === 'volunteer' ? normalizedUsn : orgOrUsn.trim();
@@ -202,15 +212,19 @@ export default function Auth({
     }
   }
 
-  async function handleResendOtp() {
+  async function handleResendEmail() {
     const cleanEmail = email.trim().toLowerCase();
     if (!EMAIL_REGEX.test(cleanEmail)) return;
     setLoading(true);
     setMessage(null);
     try {
-      const { error } = await supabase.auth.resend({ type: 'signup', email: cleanEmail });
+      const { error } = await supabase.auth.resend({
+        type: 'signup',
+        email: cleanEmail,
+        options: { emailRedirectTo: getRedirectUrl() },
+      });
       if (error) throw error;
-      setMessage({ type: 'ok', text: `New verification code sent to ${cleanEmail}.` });
+      setMessage({ type: 'ok', text: `New confirmation link sent to ${cleanEmail}.` });
     } catch (err) {
       setMessage({ type: 'danger', text: (err as Error).message });
     } finally {
@@ -223,14 +237,10 @@ export default function Auth({
     setMessage(null);
     try {
       const isNative = Capacitor.isNativePlatform();
-      const redirectTo = isNative
-        ? 'com.rnsit.greenwatch://login-callback'
-        : window.location.origin;
-
       const { data, error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: {
-          redirectTo,
+          redirectTo: getRedirectUrl(),
           skipBrowserRedirect: isNative,
         },
       });
@@ -271,41 +281,47 @@ export default function Auth({
           )}
         </div>
 
-        {mode === 'verify_otp' ? (
-          <form onSubmit={handleVerifyOtp}>
-            <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 6 }}>Verify Your Email</div>
-            <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', marginBottom: 14 }}>
-              Enter the 6-digit code sent to <strong>{email.trim().toLowerCase()}</strong>.
+        {mode === 'check_email' ? (
+          <div style={{ display: 'grid', gap: 12 }}>
+            <div style={{ fontWeight: 700, fontSize: 17 }}>Confirm Your Email</div>
+            <div style={{ fontSize: 13, color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
+              We sent a verification link to <strong>{email.trim().toLowerCase()}</strong>.
+              <br />
+              1. Open your email (check Spam if needed).
+              <br />
+              2. Tap <strong>Confirm email address</strong>.
+              <br />
+              3. Return here and tap the button below.
             </div>
 
-            <div className="gw-field">
-              <label className="gw-label">6-Digit Verification Code</label>
-              <input
-                className="gw-input"
-                type="text"
-                inputMode="numeric"
-                maxLength={8}
-                required
-                value={otpCode}
-                onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
-                placeholder="123456"
-                style={{ letterSpacing: 4, fontWeight: 700, textAlign: 'center', fontSize: 18 }}
-              />
-            </div>
-
-            <button className="gw-btn primary full" type="submit" disabled={loading}>
-              {loading ? 'Verifying...' : 'Verify & Sign In'}
+            <button
+              type="button"
+              className="gw-btn primary full"
+              disabled={loading}
+              onClick={() => void handleConfirmedSignIn()}
+            >
+              {loading ? 'Checking...' : "I've Confirmed — Sign In"}
             </button>
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 12, gap: 8 }}>
-              <button type="button" className="gw-btn sm secondary" disabled={loading} onClick={handleResendOtp}>
-                Resend Code
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+              <button
+                type="button"
+                className="gw-btn sm secondary"
+                disabled={loading}
+                onClick={() => void handleResendEmail()}
+              >
+                Resend Email
               </button>
-              <button type="button" className="gw-btn sm" disabled={loading} onClick={() => setMode('signup')}>
+              <button
+                type="button"
+                className="gw-btn sm"
+                disabled={loading}
+                onClick={() => { setMode('signup'); setMessage(null); }}
+              >
                 Change Email
               </button>
             </div>
-          </form>
+          </div>
         ) : (
           <>
             <button
