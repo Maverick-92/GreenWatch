@@ -370,3 +370,10 @@ def trigger_followup_scheduler(_op: str = Depends(_verify_ops_token)):
     if r.status_code not in (200, 201):
         raise HTTPException(status_code=502, detail=f"Scheduler RPC failed: {r.text}")
     return r.json()
+
+@router.post("/species-debug")
+async def debug_species_engines(file: UploadFile = File(...), _op: str = Depends(_verify_ops_token)):
+    """Return raw PlantNet + Gemini diagnostic results for operator verification."""
+    import species_engine  # type: ignore
+    raw = await file.read()
+    return species_engine.identify_species(raw)

@@ -1,10 +1,10 @@
-﻿import base64
+import base64
 import io
 import json
 import os
 import re
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import requests
 from PIL import Image
@@ -16,8 +16,18 @@ except ImportError:
     pass
 
 PLANTNET_URL = "https://my-api.plantnet.org/v2/identify/all"
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
-GEMINI_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
+GEMINI_MODELS: List[str] = list(
+    dict.fromkeys(
+        m
+        for m in [
+            os.getenv("GEMINI_MODEL", "").strip(),
+            "gemini-3.5-flash-lite",
+            "gemini-3.6-flash",
+            "gemini-3.8-flash",
+        ]
+        if m
+    )
+)
 
 
 def _prepare_jpeg(raw_bytes: bytes, max_side: int = 1280) -> bytes:
@@ -25,7 +35,6 @@ def _prepare_jpeg(raw_bytes: bytes, max_side: int = 1280) -> bytes:
     with Image.open(io.BytesIO(raw_bytes)) as img:
         w, h = img.size
         longest = max(w, h)
-        # Fast-path: cv_engine.py already downscales to <= 1024px RGB JPEG
         if img.format == "JPEG" and img.mode == "RGB" and longest <= max_side:
             return raw_bytes
 
@@ -64,7 +73,8 @@ def _call_plantnet(jpeg_bytes: bytes, api_key: str) -> Dict[str, Any]:
         )
         if resp.status_code == 404:
             return {"ok": True, "is_plant": False, "score": 0.0, "reason": "not_recognized"}
-        resp.raise_for_status()
+        if not resp.ok:
+            return {"ok": False, "reason": f"HTTP {resp.status_code}: {resp.text[:160]}"}
         results = resp.json().get("results") or []
         if not results:
             return {"ok": True, "is_plant": False, "score": 0.0, "reason": "empty_results"}
@@ -93,8 +103,8 @@ def _call_gemini(jpeg_bytes: bytes, api_key: str) -> Dict[str, Any]:
     prompt = (
         "You are a botanical verification assistant for an urban tree plantation app in India (Bengaluru). "
         "Inspect this photo carefully.\n"
-        "1. First decide if the main subject is a real living plant, sapling, seedling, or tree "
-        "(NOT a green cloth, bottle, screen, keyboard, shoe, plastic plant, or blurry wall).\n"
+        "1. First decide if the main subject is a real living plant, sapling, seedling, flower, or tree "
+        "(NOT a green cloth, bottle, drawing, grid, screen, keyboard, shoe, plastic plant, or blurry wall).\n"
         "2. If it IS a real plant/sapling, identify the most likely species (prefer common Indian plantation "
         "species like Neem, Pongamia/Honge, Peepal, Banyan, Ashoka, Rain Tree, Mahogany, Mango, Jamun, "
         "Tamarind, Gulmohar, Teak, Bamboo, etc. when visually consistent).\n"
@@ -119,29 +129,43 @@ def _call_gemini(jpeg_bytes: bytes, api_key: str) -> Dict[str, Any]:
         ],
         "generationConfig": {
             "responseMimeType": "application/json",
+            "thinkingConfig": {"thinkingLevel": "minimal"},
         },
     }
-    try:
-        resp = requests.post(
-            GEMINI_URL,
-            headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
-            json=payload,
-            timeout=18,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        text = data["candidates"][0]["content"]["parts"][0]["text"]
-        parsed = _parse_json_object(text)
-        return {
-            "ok": True,
-            "is_plant": bool(parsed.get("is_plant", True)),
-            "common_name": parsed.get("common_name") or "",
-            "scientific_name": parsed.get("scientific_name") or "",
-            "score": round(float(parsed.get("confidence") or 0.0), 4),
-            "object_seen": parsed.get("object_seen") or "",
-        }
-    except Exception as exc:
-        return {"ok": False, "reason": str(exc)}
+
+    errors: List[str] = []
+    for model in GEMINI_MODELS:
+        url = f"[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/){model}:generateContent"
+        try:
+            resp = requests.post(
+                url,
+                headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                json=payload,
+                timeout=18,
+            )
+            if not resp.ok:
+                errors.append(f"{model}: HTTP {resp.status_code} {resp.text[:140]}")
+                continue
+            data = resp.json()
+            parts = data["candidates"][0]["content"].get("parts") or []
+            text_parts = [p.get("text", "") for p in parts if not p.get("thought") and p.get("text")]
+            if not text_parts:
+                errors.append(f"{model}: empty text parts")
+                continue
+            parsed = _parse_json_object(text_parts[-1])
+            return {
+                "ok": True,
+                "model": model,
+                "is_plant": bool(parsed.get("is_plant", True)),
+                "common_name": parsed.get("common_name") or "",
+                "scientific_name": parsed.get("scientific_name") or "",
+                "score": round(float(parsed.get("confidence") or 0.0), 4),
+                "object_seen": parsed.get("object_seen") or "",
+            }
+        except Exception as exc:
+            errors.append(f"{model}: {exc}")
+
+    return {"ok": False, "reason": " | ".join(errors)}
 
 
 def _same_genus(sci_a: Optional[str], sci_b: Optional[str]) -> bool:
