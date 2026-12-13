@@ -13,6 +13,7 @@ export default function ProfileSetup({ userId, defaultName, onDone }: ProfileSet
     const [name, setName] = useState(defaultName);
     const [role, setRole] = useState<'volunteer' | 'ngo_admin'>('volunteer');
     const [orgOrUsn, setOrgOrUsn] = useState('');
+    const [phone, setPhone] = useState('');
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
@@ -25,7 +26,7 @@ export default function ProfileSetup({ userId, defaultName, onDone }: ProfileSet
             const finalOrg = orgOrUsn.trim() || 'Independent';
             const { error: dbErr } = await supabase
                 .from('users')
-                .update({ name: finalName, role, org_or_usn: finalOrg })
+                .update({ name: finalName, role, org_or_usn: finalOrg, phone: phone.trim() || null })
                 .eq('id', userId);
             if (dbErr) throw dbErr;
             onDone({ name: finalName, role, org_or_usn: finalOrg });
@@ -50,6 +51,18 @@ export default function ProfileSetup({ userId, defaultName, onDone }: ProfileSet
                     <div className="gw-field">
                         <label className="gw-label">{t(lang, 'auth.full_name')}</label>
                         <input className="gw-input" required value={name} onChange={(e) => setName(e.target.value)} />
+                    </div>
+
+                    <div className="gw-field">
+                        <label className="gw-label">{t(lang, 'auth.phone')}</label>
+                        <input
+                            className="gw-input"
+                            type="tel"
+                            required
+                            value={phone}
+                            onChange={(e) => setPhone(e.target.value)}
+                            placeholder={t(lang, 'auth.phone_placeholder')}
+                        />
                     </div>
 
                     <div className="gw-field">

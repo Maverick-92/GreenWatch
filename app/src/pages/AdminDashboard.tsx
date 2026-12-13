@@ -129,34 +129,34 @@ export function AdminDashboard({
       <div className="gw-card" style={{ margin: 0 }}>
         <div className="gw-card-head" style={{ marginBottom: 12 }}>
           <div>
-            <h3 className="gw-card-title">Plantation Drives & Control</h3>
+            <h3 className="gw-card-title">{t(lang, 'admin.drives_control')}</h3>
             <p className="gw-card-sub" style={{ marginTop: 2 }}>
-              Admin-only operational metrics & drive creation
+              {t(lang, 'admin.drives_sub')}
             </p>
           </div>
           <button type="button" className="gw-btn primary sm" onClick={onOpenCreateDrive}>
-            + Create New Plantation Drive
+            {t(lang, 'admin.create_drive_btn')}
           </button>
         </div>
 
         <div className="gw-stat-strip" style={{ margin: '0 0 12px 0' }}>
           <div className="gw-metric">
-            <div className="gw-metric-k">Verified / Reviewed</div>
+            <div className="gw-metric-k">{t(lang, 'admin.verified_reviewed')}</div>
             <div className="gw-metric-v" style={{ fontSize: 20 }}>{verifiedTotal}</div>
           </div>
           <div className="gw-metric">
-            <div className="gw-metric-k">Active Drives</div>
+            <div className="gw-metric-k">{t(lang, 'admin.active_drives')}</div>
             <div className="gw-metric-v" style={{ fontSize: 20 }}>{activeDrivesCount}</div>
           </div>
           <div className="gw-metric">
-            <div className="gw-metric-k">Cutting Alerts</div>
+            <div className="gw-metric-k">{t(lang, 'admin.cutting_alerts')}</div>
             <div className="gw-metric-v" style={{ fontSize: 20 }}>{cuttingAlertsCount}</div>
           </div>
         </div>
 
         {drives.length === 0 ? (
           <p className="gw-card-sub" style={{ margin: 0 }}>
-            No plantation drives yet. Click &ldquo;+ Create New Plantation Drive&rdquo; to launch your first drive.
+            No plantation drives yet. Click &ldquo;{t(lang, 'admin.create_drive_btn')}&rdquo; to launch your first drive.
           </p>
         ) : (
           <div style={{ display: 'grid', gap: 8 }}>
@@ -193,17 +193,17 @@ export function AdminDashboard({
           <div>
             <h3 className="gw-card-title">{t(lang, 'admin.review_queue')}</h3>
             <p className="gw-card-sub" style={{ marginTop: 2 }}>
-              {queue.length} in queue · {verifiedTotal} verified
+              {queue.length} {t(lang, 'admin.in_queue')} · {verifiedTotal} verified
             </p>
           </div>
           <span className={`gw-badge ${queue.length > 0 ? 'warn' : 'ok'}`}>
-            {queue.length} pending
+            {queue.length} {t(lang, 'admin.pending_suffix')}
           </span>
         </div>
 
         {queue.length === 0 ? (
           <p className="gw-card-sub" style={{ margin: 0 }}>
-            Review queue is clear. Auto-verified saplings skip manual review automatically.
+            {t(lang, 'admin.queue_clear')}
           </p>
         ) : (
           <div style={{ display: 'grid', gap: 14 }}>
@@ -239,7 +239,7 @@ export function AdminDashboard({
                         borderRadius: 999,
                       }}
                     >
-                      Tap to inspect
+                      {t(lang, 'admin.tap_inspect')}
                     </span>
                   </div>
                 )}

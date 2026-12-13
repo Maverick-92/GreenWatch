@@ -1,6 +1,8 @@
 import { type FormEvent, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { reverseGeocode } from '../lib/geocoding';
+import { acquireDeviceGps } from '../lib/location';
+import { t, useLang } from '../lib/i18n';
 
 interface CreateDriveProps {
   supabase: SupabaseClient;
@@ -10,6 +12,7 @@ interface CreateDriveProps {
 }
 
 export default function CreateDrive({ supabase, organizerId, onBack, onCreated }: CreateDriveProps) {
+  const lang = useLang();
   const today = new Date().toISOString().slice(0, 10);
   const [title, setTitle] = useState('');
   const [driveDate, setDriveDate] = useState(today);
@@ -23,29 +26,20 @@ export default function CreateDrive({ supabase, organizerId, onBack, onCreated }
   const [gpsLoading, setGpsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  function useCurrentGps() {
-    if (!navigator.geolocation) {
-      setError('GPS is not supported on this device.');
-      return;
-    }
+  async function useCurrentGps() {
     setGpsLoading(true);
     setError(null);
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const la = Number(pos.coords.latitude.toFixed(6));
-        const ln = Number(pos.coords.longitude.toFixed(6));
-        setLat(String(la));
-        setLng(String(ln));
-        const name = await reverseGeocode(la, ln);
-        setAreaName(name);
-        setGpsLoading(false);
-      },
-      (err) => {
-        setError(`GPS error: ${err.message}`);
-        setGpsLoading(false);
-      },
-      { enableHighAccuracy: true, timeout: 12000 }
-    );
+    try {
+      const fix = await acquireDeviceGps();
+      setLat(String(fix.lat));
+      setLng(String(fix.lng));
+      const name = await reverseGeocode(fix.lat, fix.lng);
+      setAreaName(name);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to lock GPS');
+    } finally {
+      setGpsLoading(false);
+    }
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -96,21 +90,21 @@ export default function CreateDrive({ supabase, organizerId, onBack, onCreated }
         </div>
 
         <div className="gw-card" style={{ margin: 0 }}>
-          <h2 className="gw-card-title" style={{ marginBottom: 4 }}>Create New Plantation Drive</h2>
+          <h2 className="gw-card-title" style={{ marginBottom: 4 }}>{t(lang, 'create_drive.title')}</h2>
           <p className="gw-card-sub" style={{ marginBottom: 18 }}>
-            New drives go live immediately across Volunteer Sapling Capture, Map geofencing, and Admin tracking.
+            {t(lang, 'create_drive.sub')}
           </p>
 
           {error && <div className="gw-alert danger" style={{ marginBottom: 14 }}>{error}</div>}
 
           <form onSubmit={handleSubmit} style={{ display: 'grid', gap: 14 }}>
             <div className="gw-field">
-              <label className="gw-label">Drive Title</label>
+              <label className="gw-label">{t(lang, 'create_drive.name_label')}</label>
               <input
                 className="gw-input"
                 type="text"
                 required
-                placeholder="e.g., RNSIT Campus Monsoon Drive 2026"
+                placeholder={t(lang, 'create_drive.name_placeholder')}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
               />
@@ -118,7 +112,7 @@ export default function CreateDrive({ supabase, organizerId, onBack, onCreated }
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
               <div className="gw-field">
-                <label className="gw-label">Drive Date</label>
+                <label className="gw-label">{t(lang, 'create_drive.date_label')}</label>
                 <input
                   className="gw-input"
                   type="date"
@@ -129,22 +123,22 @@ export default function CreateDrive({ supabase, organizerId, onBack, onCreated }
               </div>
 
               <div className="gw-field">
-                <label className="gw-label">Status</label>
+                <label className="gw-label">{t(lang, 'create_drive.status_label')}</label>
                 <select
                   className="gw-select"
                   value={status}
                   onChange={(e) => setStatus(e.target.value as 'ongoing' | 'upcoming' | 'completed')}
                 >
-                  <option value="ongoing">Ongoing (Active)</option>
-                  <option value="upcoming">Upcoming</option>
-                  <option value="completed">Completed</option>
+                  <option value="ongoing">{t(lang, 'create_drive.status_ongoing')}</option>
+                  <option value="upcoming">{t(lang, 'create_drive.status_upcoming')}</option>
+                  <option value="completed">{t(lang, 'create_drive.status_completed')}</option>
                 </select>
               </div>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
               <div className="gw-field">
-                <label className="gw-label">Target Saplings</label>
+                <label className="gw-label">{t(lang, 'create_drive.target_label')}</label>
                 <input
                   className="gw-input"
                   type="number"
@@ -156,7 +150,7 @@ export default function CreateDrive({ supabase, organizerId, onBack, onCreated }
               </div>
 
               <div className="gw-field">
-                <label className="gw-label">Geofence Radius (m)</label>
+                <label className="gw-label">{t(lang, 'create_drive.radius_label')}</label>
                 <input
                   className="gw-input"
                   type="number"
@@ -173,9 +167,9 @@ export default function CreateDrive({ supabase, organizerId, onBack, onCreated }
               style={{ padding: 12, borderRadius: 10, background: 'rgba(27,67,50,0.05)', display: 'grid', gap: 10 }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <label className="gw-label" style={{ margin: 0 }}>Drive Site Location</label>
+                <label className="gw-label" style={{ margin: 0 }}>{t(lang, 'create_drive.site_label')}</label>
                 <button type="button" className="gw-btn sm" disabled={gpsLoading} onClick={useCurrentGps}>
-                  {gpsLoading ? 'Locating...' : 'Use Current GPS'}
+                  {gpsLoading ? t(lang, 'create_drive.locating') : t(lang, 'create_drive.use_gps')}
                 </button>
               </div>
               <div style={{ fontSize: 13, fontWeight: 600, color: '#1b4332' }}>{areaName}</div>
@@ -198,7 +192,7 @@ export default function CreateDrive({ supabase, organizerId, onBack, onCreated }
             </div>
 
             <button type="submit" className="gw-btn primary full" disabled={busy}>
-              {busy ? 'Creating Drive...' : 'Create Plantation Drive'}
+              {busy ? t(lang, 'create_drive.submitting') : t(lang, 'create_drive.submit')}
             </button>
           </form>
         </div>

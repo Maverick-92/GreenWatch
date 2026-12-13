@@ -2,6 +2,7 @@ import { type FormEvent, useEffect, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { t, useLang } from '../lib/i18n';
 import { reverseGeocode } from '../lib/geocoding';
+import { acquireDeviceGps } from '../lib/location';
 
 interface GpsFix {
   lat: number;
@@ -36,25 +37,19 @@ export function CuttingAlert({ supabase }: { supabase: SupabaseClient }) {
     if (fileInputRef.current) fileInputRef.current.value = '';
   }
 
-  function grabGps() {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setMsg({ type: 'err', text: 'GPS not supported on this device.' });
-      return;
-    }
+  async function grabGps() {
     setMsg({ type: 'info', text: t(lang, 'cutting.gps_fetching') });
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const lat = Number(pos.coords.latitude.toFixed(6));
-        const lng = Number(pos.coords.longitude.toFixed(6));
-        const accuracy = Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null;
-        setCoords({ lat, lng, accuracy, placeName: 'Resolving area name...' });
-        setMsg(null);
-        const placeName = await reverseGeocode(lat, lng);
-        setCoords((prev) => (prev ? { ...prev, placeName } : null));
-      },
-      (err) => setMsg({ type: 'err', text: `GPS error: ${err?.message || 'Unable to lock location'}` }),
-      { enableHighAccuracy: true, timeout: 12000 }
-    );
+    try {
+      const fix = await acquireDeviceGps(() => {
+        setMsg({ type: 'info', text: t(lang, 'capture.gps_prompt_opened') });
+      });
+      setCoords({ lat: fix.lat, lng: fix.lng, accuracy: fix.accuracy, placeName: 'Resolving area name...' });
+      setMsg(null);
+      const placeName = await reverseGeocode(fix.lat, fix.lng);
+      setCoords((prev) => (prev ? { ...prev, placeName } : null));
+    } catch (err) {
+      setMsg({ type: 'err', text: err instanceof Error ? err.message : 'Unable to lock location' });
+    }
   }
 
   async function handleSubmit(e: FormEvent) {

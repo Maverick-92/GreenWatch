@@ -4,6 +4,7 @@ import exifr from 'exifr';
 import { compressPhoto } from '../lib/imageCompress';
 import { supabase } from '../lib/supabaseClient';
 import { reverseGeocode } from '../lib/geocoding';
+import { acquireDeviceGps } from '../lib/location';
 import { getMilestoneCheer } from '../components/VolunteerBadgesAndLeaderboard';
 import {
   type DriveRecord,
@@ -127,66 +128,8 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
     if (galleryRef.current) galleryRef.current.value = '';
   }
 
-  async function handlePhotoChange(e: ChangeEvent<HTMLInputElement>) {
-    const picked = e.target.files?.[0];
-    if (!picked) return;
-
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    setPreviewUrl(URL.createObjectURL(picked));
-    setCoords(null);
-    setLastCv(null);
-    setLastAutoVerified(null);
-    setFeedback({ type: 'info', text: t(lang, 'capture.msg_inspecting') });
-
-    // 1. Read EXIF GPS from the original file BEFORE canvas downscaling
-    let exifLocked = false;
-    try {
-      const gps = await exifr.gps(picked);
-      if (gps?.latitude && gps?.longitude) {
-        setCoords({
-          lat: Number(gps.latitude.toFixed(6)),
-          lng: Number(gps.longitude.toFixed(6)),
-          source: 'exif',
-        });
-        exifLocked = true;
-      }
-    } catch {
-      // Fallback to live GPS below
-    }
-
-    // 2. Downscale large camera photos to <= 1600px JPEG (~250-350 KB)
-    const { file: optimized, originalBytes, compressedBytes, wasCompressed } = await compressPhoto(picked);
-    setFile(optimized);
-    const sizeNote = wasCompressed
-      ? ` (${(originalBytes / 1024).toFixed(0)} KB -> ${(compressedBytes / 1024).toFixed(0)} KB)`
-      : '';
-
-    if (exifLocked) {
-      setFeedback({
-        type: 'ok',
-        text: `Coordinates extracted from photo EXIF${sizeNote}.`,
-      });
-      return;
-    }
-
-    setFeedback({ type: 'info', text: `No EXIF GPS in file${sizeNote} — acquiring live device GPS...` });
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setCoords({
-          lat: Number(pos.coords.latitude.toFixed(6)),
-          lng: Number(pos.coords.longitude.toFixed(6)),
-          source: 'live_gps',
-        });
-        setFeedback({ type: 'ok', text: t(lang, 'capture.msg_gps_locked') });
-      },
-      () => {
-        setFeedback({
-          type: 'danger',
-          text: t(lang, 'capture.msg_gps_denied'),
-        });
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
+  async function lockLiveGps(sizeNote = '') {
+    await lockLiveGps(sizeNote);
   }
 
   async function saveToOfflineQueue(reasonPrefix: string) {
@@ -407,7 +350,7 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
                 <div className="gw-preview-overlay">
                   <span>
                     {coords
-                      ? `${placeName || 'Locating area...'}${geofenceDistance !== null ? ` ? ${geofenceDistance} m from drive` : ''}`
+                      ? `${placeName || 'Locating area...'}${geofenceDistance !== null ? ` ? ${geofenceDistance} m ${t(lang, 'capture.from_drive')}` : ''}`
                       : t(lang, 'capture.locking_gps')}
                   </span>
                   <button
@@ -429,6 +372,17 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
               </div>
             )}
           </div>
+
+          {file && !coords && (
+            <button
+              type="button"
+              className="gw-btn secondary full"
+              style={{ marginBottom: 10 }}
+              onClick={() => void lockLiveGps()}
+            >
+              {t(lang, 'capture.retry_gps')}
+            </button>
+          )}
 
           <button className="gw-btn primary full" type="submit" disabled={busy || !file || !coords}>
             {busy
@@ -552,7 +506,7 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
             </div>
 
             <div className="gw-metric">
-              <div className="gw-metric-k">Location</div>
+              <div className="gw-metric-k">{t(lang, 'capture.location_label')}</div>
               <div className="gw-metric-v" style={{ fontSize: 13 }}>
                 {lastSnapshot?.placeName || placeName || '--'}
               </div>

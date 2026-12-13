@@ -24,6 +24,7 @@ export default function Auth({
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<'volunteer' | 'ngo_admin'>(initialRole);
   const [orgOrUsn, setOrgOrUsn] = useState('');
+  const [phone, setPhone] = useState('');
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<{ type: 'ok' | 'danger' | 'info'; text: string } | null>(null);
 
@@ -42,12 +43,16 @@ export default function Auth({
               name: name.trim() || email.split('@')[0],
               role,
               org_or_usn: orgOrUsn.trim() || null,
+              phone: phone.trim() || null,
             },
           },
         });
         if (error) throw error;
 
         if (data.session) {
+          if (data.user && phone.trim()) {
+            await supabase.from('users').update({ phone: phone.trim() }).eq('id', data.user.id);
+          }
           onAuthSuccess();
         } else {
           setMessage({
@@ -172,6 +177,17 @@ export default function Auth({
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder={t(lang, 'auth.name_placeholder')}
+                />
+              </div>
+              <div className="gw-field">
+                <label className="gw-label">{t(lang, 'auth.phone')}</label>
+                <input
+                  className="gw-input"
+                  type="tel"
+                  required
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder={t(lang, 'auth.phone_placeholder')}
                 />
               </div>
               <div className="gw-field">
