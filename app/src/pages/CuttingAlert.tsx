@@ -1,11 +1,13 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { t, useLang } from '../lib/i18n';
+import { reverseGeocode } from '../lib/geocoding';
 
 interface GpsFix {
   lat: number;
   lng: number;
   accuracy: number | null;
+  placeName: string;
 }
 
 export function CuttingAlert({ supabase }: { supabase: SupabaseClient }) {
@@ -35,21 +37,22 @@ export function CuttingAlert({ supabase }: { supabase: SupabaseClient }) {
   }
 
   function grabGps() {
-    if (!navigator.geolocation) {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
       setMsg({ type: 'err', text: 'GPS not supported on this device.' });
       return;
     }
     setMsg({ type: 'info', text: t(lang, 'cutting.gps_fetching') });
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setCoords({
-          lat: Number(pos.coords.latitude.toFixed(6)),
-          lng: Number(pos.coords.longitude.toFixed(6)),
-          accuracy: Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null,
-        });
+      async (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        const accuracy = Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null;
+        setCoords({ lat, lng, accuracy, placeName: 'Resolving area name...' });
         setMsg(null);
+        const placeName = await reverseGeocode(lat, lng);
+        setCoords((prev) => (prev ? { ...prev, placeName } : null));
       },
-      (err) => setMsg({ type: 'err', text: `GPS error: ${err.message}` }),
+      (err) => setMsg({ type: 'err', text: `GPS error: ${err?.message || 'Unable to lock location'}` }),
       { enableHighAccuracy: true, timeout: 12000 }
     );
   }
@@ -65,7 +68,7 @@ export function CuttingAlert({ supabase }: { supabase: SupabaseClient }) {
     try {
       let photoUrl: string | null = null;
       if (file) {
-        const ext = file.name.split('.').pop() || 'jpg';
+        const ext = (file.name || 'photo.jpg').split('.').pop() || 'jpg';
         const path = `cutting-alerts/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
         const up = await supabase.storage.from('sapling-photos').upload(path, file, {
           contentType: file.type || 'image/jpeg',
@@ -113,7 +116,7 @@ export function CuttingAlert({ supabase }: { supabase: SupabaseClient }) {
       </p>
 
       {msg && (
-        <div className={`gw-alert ${msg.type === 'ok' ? 'ok' : msg.type === 'err' ? 'err' : 'info'}`} style={{ marginBottom: 14 }}>
+        <div className={`gw-alert ${msg.type === 'ok' ? 'ok' : msg.type === 'err' ? 'danger' : 'info'}`} style={{ marginBottom: 14 }}>
           {msg.text}
         </div>
       )}
@@ -144,7 +147,7 @@ export function CuttingAlert({ supabase }: { supabase: SupabaseClient }) {
               />
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--ink-secondary)' }}>
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {file?.name}
+                  {file?.name || 'Evidence photo'}
                 </span>
                 <button type="button" className="gw-btn sm" onClick={clearPhoto}>
                   {t(lang, 'cutting.remove_photo')}
@@ -182,9 +185,7 @@ export function CuttingAlert({ supabase }: { supabase: SupabaseClient }) {
           </button>
           {coords && (
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
-              <span style={{ fontFamily: 'monospace', fontWeight: 600, color: '#1b4332' }}>
-                {coords.lat}, {coords.lng}
-              </span>
+              <span style={{ fontWeight: 600, color: '#1b4332' }}>{coords.placeName}</span>
               {coords.accuracy !== null && (
                 <span
                   style={{

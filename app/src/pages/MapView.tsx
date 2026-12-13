@@ -165,7 +165,12 @@ export function MapView({ supabase }: { supabase: SupabaseClient }) {
     return () => {
       active = false;
       window.clearTimeout(resizeTimer);
-      map.remove();
+      try {
+        if (geeLayerRef.current) { map.removeLayer(geeLayerRef.current); geeLayerRef.current = null; }
+        map.remove();
+      } catch {
+        // Ignore Leaflet teardown race on rapid tab switch
+      }
       mapRef.current = null;
     };
   }, [supabase]);

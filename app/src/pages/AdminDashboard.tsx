@@ -15,16 +15,33 @@ interface QueueTreeRow {
   created_at: string;
 }
 
-export function AdminDashboard({ supabase }: { supabase: SupabaseClient }) {
+interface DriveRow {
+  id: number;
+  title: string;
+  drive_date: string;
+  geofence_radius_m: number;
+  target_count: number;
+  status: string;
+}
+
+export function AdminDashboard({
+  supabase,
+  onOpenCreateDrive,
+}: {
+  supabase: SupabaseClient;
+  onOpenCreateDrive: () => void;
+}) {
   const lang = useLang();
   const [queue, setQueue] = useState<QueueTreeRow[]>([]);
+  const [drives, setDrives] = useState<DriveRow[]>([]);
   const [verifiedTotal, setVerifiedTotal] = useState(0);
+  const [cuttingAlertsCount, setCuttingAlertsCount] = useState(0);
   const [busyId, setBusyId] = useState<string | number | null>(null);
   const [zoomPhoto, setZoomPhoto] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const [pendingRes, verifiedRes] = await Promise.all([
+    const [pendingRes, verifiedRes, drivesRes, cutRes] = await Promise.all([
       supabase
         .from('trees')
         .select('id, species, status, photo_url, admin_verified, duplicate_flag, out_of_drive_zone, blur_score, created_at')
@@ -35,9 +52,19 @@ export function AdminDashboard({ supabase }: { supabase: SupabaseClient }) {
         .from('trees')
         .select('id', { count: 'exact', head: true })
         .eq('admin_verified', true),
+      supabase
+        .from('plantation_drives')
+        .select('id, title, drive_date, geofence_radius_m, target_count, status')
+        .order('drive_date', { ascending: false })
+        .limit(50),
+      supabase
+        .from('public_cutting_reports')
+        .select('id', { count: 'exact', head: true }),
     ]);
     if (pendingRes.data) setQueue(pendingRes.data as QueueTreeRow[]);
     if (typeof verifiedRes.count === 'number') setVerifiedTotal(verifiedRes.count);
+    if (drivesRes.data) setDrives(drivesRes.data as DriveRow[]);
+    if (typeof cutRes.count === 'number') setCuttingAlertsCount(cutRes.count);
   }, [supabase]);
 
   useEffect(() => {
@@ -63,19 +90,14 @@ export function AdminDashboard({ supabase }: { supabase: SupabaseClient }) {
   async function handleRevoke(row: QueueTreeRow) {
     setBusyId(row.id);
     setNotice(null);
-    const del = await supabase.from('trees').delete().eq('id', row.id);
-    if (del.error) {
-      const upd = await supabase
-        .from('trees')
-        .update({ status: 'Dead', admin_verified: false, duplicate_flag: true })
-        .eq('id', row.id);
-      if (upd.error) {
-        setNotice(upd.error.message);
-        setBusyId(null);
-        return;
-      }
+    const { error } = await supabase.from('trees').delete().eq('id', row.id);
+    if (error) {
+      setNotice(`Delete failed (check admin DELETE policy): ${error.message}`);
+      setBusyId(null);
+      return;
     }
     setQueue((prev) => prev.filter((item) => item.id !== row.id));
+    setVerifiedTotal((c) => c + 1);
     setBusyId(null);
   }
 
@@ -93,24 +115,89 @@ export function AdminDashboard({ supabase }: { supabase: SupabaseClient }) {
     const flags: string[] = [];
     if (row.duplicate_flag) flags.push('Possible Duplicate');
     if (row.out_of_drive_zone) flags.push('Outside Drive Zone');
-    if (flags.length === 0) flags.push('Low Confidence');
+    if (flags.length === 0) flags.push('Low Confidence / Unverified Photo');
     return flags.join(' · ');
   }
+
+  const activeDrivesCount = drives.filter((d) => d.status !== 'completed').length;
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       {notice && <div className="gw-alert info" style={{ margin: 0 }}>{notice}</div>}
 
+      {/* Admin-only Stats & Drive Management */}
+      <div className="gw-card" style={{ margin: 0 }}>
+        <div className="gw-card-head" style={{ marginBottom: 12 }}>
+          <div>
+            <h3 className="gw-card-title">Plantation Drives & Control</h3>
+            <p className="gw-card-sub" style={{ marginTop: 2 }}>
+              Admin-only operational metrics & drive creation
+            </p>
+          </div>
+          <button type="button" className="gw-btn primary sm" onClick={onOpenCreateDrive}>
+            + Create New Plantation Drive
+          </button>
+        </div>
+
+        <div className="gw-stat-strip" style={{ margin: '0 0 12px 0' }}>
+          <div className="gw-metric">
+            <div className="gw-metric-k">Verified / Reviewed</div>
+            <div className="gw-metric-v" style={{ fontSize: 20 }}>{verifiedTotal}</div>
+          </div>
+          <div className="gw-metric">
+            <div className="gw-metric-k">Active Drives</div>
+            <div className="gw-metric-v" style={{ fontSize: 20 }}>{activeDrivesCount}</div>
+          </div>
+          <div className="gw-metric">
+            <div className="gw-metric-k">Cutting Alerts</div>
+            <div className="gw-metric-v" style={{ fontSize: 20 }}>{cuttingAlertsCount}</div>
+          </div>
+        </div>
+
+        {drives.length === 0 ? (
+          <p className="gw-card-sub" style={{ margin: 0 }}>
+            No plantation drives yet. Click &ldquo;+ Create New Plantation Drive&rdquo; to launch your first drive.
+          </p>
+        ) : (
+          <div style={{ display: 'grid', gap: 8 }}>
+            {drives.map((d) => (
+              <div
+                key={d.id}
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 8,
+                  padding: '8px 10px',
+                  borderRadius: 10,
+                  background: 'rgba(0,0,0,0.03)',
+                  fontSize: 13,
+                }}
+              >
+                <div>
+                  <strong>{d.title}</strong>
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-tertiary)' }}>
+                    {d.drive_date} · Target {d.target_count} · {d.geofence_radius_m} m geofence
+                  </div>
+                </div>
+                <span className={`gw-badge ${d.status === 'ongoing' ? 'ok' : 'neutral'}`}>{d.status}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Photo Review Queue (Only flagged/unverified items; Approve or Revoke) */}
       <div className="gw-card" style={{ margin: 0 }}>
         <div className="gw-card-head" style={{ marginBottom: 12 }}>
           <div>
             <h3 className="gw-card-title">{t(lang, 'admin.review_queue')}</h3>
             <p className="gw-card-sub" style={{ marginTop: 2 }}>
-              {queue.length} pending · {verifiedTotal} verified
+              {queue.length} in queue · {verifiedTotal} verified
             </p>
           </div>
           <span className={`gw-badge ${queue.length > 0 ? 'warn' : 'ok'}`}>
-            {queue.length} in queue
+            {queue.length} pending
           </span>
         </div>
 
@@ -194,6 +281,7 @@ export function AdminDashboard({ supabase }: { supabase: SupabaseClient }) {
         )}
       </div>
 
+      {/* Exports */}
       <div className="gw-card" style={{ margin: 0 }}>
         <h3 className="gw-card-title" style={{ marginBottom: 10 }}>{t(lang, 'admin.exports')}</h3>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>

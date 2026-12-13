@@ -1,6 +1,5 @@
 import { Capacitor } from '@capacitor/core';
-import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
-import { Share } from '@capacitor/share';
+import { saveBase64ToDownloads } from './downloads';
 
 function escapeCsvCell(value: unknown): string {
   if (value === null || value === undefined) return '';
@@ -9,6 +8,15 @@ function escapeCsvCell(value: unknown): string {
     return `"${str.replace(/"/g, '""')}"`;
   }
   return str;
+}
+
+function utf8ToBase64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
 }
 
 export function downloadCsv(filename: string, rows: Record<string, unknown>[]): void {
@@ -29,27 +37,13 @@ export function downloadCsv(filename: string, rows: Record<string, unknown>[]): 
   const csvContent = '\uFEFF' + lines.join('\r\n');
 
   if (Capacitor.isNativePlatform()) {
-    void (async () => {
-      try {
-        await Filesystem.writeFile({
-          path: finalName,
-          data: csvContent,
-          directory: Directory.Cache,
-          encoding: Encoding.UTF8,
-        });
-        const { uri } = await Filesystem.getUri({
-          path: finalName,
-          directory: Directory.Cache,
-        });
-        await Share.share({
-          title: finalName,
-          url: uri,
-          dialogTitle: `Save or share ${finalName}`,
-        });
-      } catch (err) {
-        console.error('Native CSV share failed:', err);
-      }
-    })();
+    void saveBase64ToDownloads(finalName, 'text/csv', utf8ToBase64(csvContent))
+      .then((savedPath) => {
+        window.alert(`Export saved to ${savedPath}`);
+      })
+      .catch((err) => {
+        console.error('CSV download failed:', err);
+      });
     return;
   }
 

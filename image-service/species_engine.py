@@ -22,9 +22,11 @@ GEMINI_MODELS: List[str] = list(
         m
         for m in [
             os.getenv("GEMINI_MODEL", "").strip(),
-            "gemini-2.5-flash",
-            "gemini-2.5-flash-lite",
-            "gemini-2.0-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-3.8-flash",
+            "gemini-3.6-flash",
+            "gemini-4-hydrogen",
+            "gemini-flash-latest",
         ]
         if m
     )

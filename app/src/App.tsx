@@ -1,6 +1,9 @@
 import { MapView } from './pages/MapView';
 import { CuttingAlert } from './pages/CuttingAlert';
 import { AdminDashboard } from './pages/AdminDashboard';
+import CreateDrive from './pages/CreateDrive';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { VolunteerBadgesAndLeaderboard } from './components/VolunteerBadgesAndLeaderboard';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './lib/supabaseClient';
@@ -16,7 +19,7 @@ import { Browser } from '@capacitor/browser';
 import { SuperAdminOverlay } from './components/SuperAdminOverlay';
 import { getSavedLang, LANG_LABELS, type LangCode, saveLang, t } from './lib/i18n';
 
-type TabKey = 'home' | 'capture' | 'survival' | 'drone' | 'map' | 'cutting' | 'admin';
+type TabKey = 'home' | 'capture' | 'survival' | 'ranks' | 'drone' | 'map' | 'cutting' | 'admin';
 type AppRole = 'public' | 'volunteer' | 'ngo_admin';
 
 interface UserProfile {
@@ -29,6 +32,7 @@ const TAB_META: Record<TabKey, { label: string; title: string }> = {
   home: { label: 'Overview', title: 'Welcome to GreenWatch' },
   capture: { label: 'Log Sapling', title: 'Log New Sapling' },
   survival: { label: 'Survival', title: 'Survival Follow-Ups' },
+  ranks: { label: 'Badges', title: 'Volunteer Badges & Leaderboard' },
   drone: { label: 'Drone Audit', title: 'UAV Aerial Canopy Audit' },
   map: { label: 'Map', title: 'Interactive Greenery Map' },
   cutting: { label: 'Report Cutting', title: 'Identity-Protected Cutting Alert' },
@@ -37,7 +41,7 @@ const TAB_META: Record<TabKey, { label: string; title: string }> = {
 
 const ROLE_TABS: Record<AppRole, TabKey[]> = {
   public: ['home', 'map', 'cutting'],
-  volunteer: ['capture', 'survival', 'drone', 'map', 'cutting'],
+  volunteer: ['capture', 'survival', 'ranks', 'map', 'cutting'],
   ngo_admin: ['admin', 'drone', 'map', 'capture', 'survival'],
 };
 
@@ -67,6 +71,14 @@ function NavIcon({ tab }: { tab: TabKey }) {
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
         <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
         <circle cx="12" cy="13" r="3" />
+      </svg>
+    );
+  }
+  if (tab === 'ranks') {
+    return (
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <circle cx="12" cy="8" r="5" />
+        <path d="M8.5 13.5L7 22l5-3 5 3-1.5-8.5" />
       </svg>
     );
   }
@@ -112,6 +124,8 @@ export default function App() {
   const [tab, setTab] = useState<TabKey>('home');
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [pendingCount, setPendingCount] = useState(0);
+  const [showCreateDrive, setShowCreateDrive] = useState(false);
+  const [drivesVersion, setDrivesVersion] = useState(0);
   const [syncing, setSyncing] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [lang, setLang] = useState<LangCode>(() => getSavedLang());
@@ -438,21 +452,33 @@ export default function App() {
             />
           )}
 
-          {tab === 'capture' && session && (
-            <Capture userId={session.user.id} onQueueChange={refreshPending} />
-          )}
+          <ErrorBoundary resetKey={`${tab}-${drivesVersion}`}>
+            {tab === 'capture' && session && (
+              <Capture key={`cap-${drivesVersion}`} userId={session.user.id} onQueueChange={refreshPending} />
+            )}
 
-          {tab === 'survival' && session && (
-            <Survival userId={session.user.id} onQueueChange={refreshPending} />
-          )}
+            {tab === 'survival' && session && (
+              <Survival userId={session.user.id} onQueueChange={refreshPending} />
+            )}
 
-          {tab === 'drone' && appRole !== 'public' && <DroneAudit />}
+            {tab === 'ranks' && session && appRole === 'volunteer' && (
+              <VolunteerBadgesAndLeaderboard supabase={supabase} userId={session.user.id} />
+            )}
 
-          {tab === 'map' && <MapView supabase={supabase} />}
+            {tab === 'drone' && appRole !== 'public' && <DroneAudit />}
 
-          {tab === 'cutting' && <CuttingAlert supabase={supabase} />}
+            {tab === 'map' && <MapView key={`map-${drivesVersion}`} supabase={supabase} />}
 
-          {tab === 'admin' && appRole === 'ngo_admin' && <AdminDashboard supabase={supabase} />}
+            {tab === 'cutting' && <CuttingAlert supabase={supabase} />}
+
+            {tab === 'admin' && appRole === 'ngo_admin' && (
+              <AdminDashboard
+                key={`adm-${drivesVersion}`}
+                supabase={supabase}
+                onOpenCreateDrive={() => setShowCreateDrive(true)}
+              />
+            )}
+          </ErrorBoundary>
         </main>
       </div>
 

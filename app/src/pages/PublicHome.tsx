@@ -1,6 +1,4 @@
 import { useEffect, useState } from 'react';
-import { supabase } from '../lib/supabaseClient';
-import { PublicLeaderboardCard } from '../components/PublicLeaderboardCard';
 import { t, useLang } from '../lib/i18n';
 
 interface PublicHomeProps {
@@ -24,7 +22,6 @@ export default function PublicHome({ onOpenAuth, onNavigate }: PublicHomeProps) 
   const lang = useLang();
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
-  const [counts, setCounts] = useState({ trees: 0, drives: 0, alerts: 0 });
 
   useEffect(() => {
     if (paused) return;
@@ -33,26 +30,6 @@ export default function PublicHome({ onOpenAuth, onNavigate }: PublicHomeProps) 
     }, 6500);
     return () => window.clearInterval(timer);
   }, [paused]);
-
-  useEffect(() => {
-    async function loadStats() {
-      try {
-        const [tRes, dRes, cRes] = await Promise.all([
-          supabase.from('trees').select('id', { count: 'exact', head: true }),
-          supabase.from('plantation_drives').select('id', { count: 'exact', head: true }),
-          supabase.from('public_cutting_reports').select('id', { count: 'exact', head: true }),
-        ]);
-        setCounts({
-          trees: tRes.count ?? 0,
-          drives: dRes.count ?? 0,
-          alerts: cRes.count ?? 0,
-        });
-      } catch {
-        // Offline fallback keeps zeroes
-      }
-    }
-    loadStats();
-  }, []);
 
   const current = SLIDE_DEFS[index];
   const prefix = `slide.${current.id}`;
@@ -152,22 +129,7 @@ export default function PublicHome({ onOpenAuth, onNavigate }: PublicHomeProps) 
         </div>
       </section>
 
-      <div className="gw-stat-strip">
-        <div className="gw-metric">
-          <div className="gw-metric-k">{t(lang, 'label.verified_saplings')}</div>
-          <div className="gw-metric-v" style={{ fontSize: 20 }}>{counts.trees}</div>
-        </div>
-        <div className="gw-metric">
-          <div className="gw-metric-k">{t(lang, 'public.active_drives')}</div>
-          <div className="gw-metric-v" style={{ fontSize: 20 }}>{counts.drives}</div>
-        </div>
-        <div className="gw-metric">
-          <div className="gw-metric-k">{t(lang, 'public.cutting_alerts')}</div>
-          <div className="gw-metric-v" style={{ fontSize: 20 }}>{counts.alerts}</div>
-        </div>
-      </div>
-
-      <div className="gw-role-grid">
+      <div className="gw-role-grid" style={{ marginTop: 18 }}>
         <div className="gw-role-card">
           <div>
             <span className="gw-badge ok">{t(lang, 'public.role_public_badge')}</span>
@@ -213,8 +175,6 @@ export default function PublicHome({ onOpenAuth, onNavigate }: PublicHomeProps) 
           </button>
         </div>
       </div>
-
-      <PublicLeaderboardCard supabase={supabase} />
     </div>
   );
 }

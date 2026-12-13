@@ -3,6 +3,8 @@ import { type ChangeEvent, type FormEvent, useEffect, useMemo, useRef, useState 
 import exifr from 'exifr';
 import { compressPhoto } from '../lib/imageCompress';
 import { supabase } from '../lib/supabaseClient';
+import { reverseGeocode } from '../lib/geocoding';
+import { getMilestoneCheer } from '../components/VolunteerBadgesAndLeaderboard';
 import {
   type DriveRecord,
   type PendingSapling,
@@ -27,14 +29,16 @@ function formatEngineSource(source?: string | null): string {
   if (source === 'plantnet_low') return 'Pl@ntNet (Low Conf)';
   if (source === 'gemini') return 'Gemini Vision';
   if (source === 'opencv_foliage_gate') return 'OpenCV Foliage Gate';
-  if (source === 'gemini_reject') return 'Gemini Vision Guard';
+  if (source === 'gemini_reject' || source === 'gemini_reject_people' || source === 'gemini_reject_fraud' || source === 'opencv_face_gate') return 'Anti-Fraud Vision Guard';
   if (source === 'skipped_blur') return 'Blur Gate';
   return source;
 }
 
 export default function Capture({ userId, onQueueChange }: CaptureProps) {
   const lang = useLang();
-  const [lastSnapshot, setLastSnapshot] = useState<{ lat: number; lng: number; distanceM: number | null; source: string } | null>(null);
+  const [lastSnapshot, setLastSnapshot] = useState<{ lat: number; lng: number; distanceM: number | null; source: string; placeName: string; driveTitle: string | null } | null>(null);
+  const [placeName, setPlaceName] = useState<string>('');
+  const [milestoneBanner, setMilestoneBanner] = useState<{ icon: string; title: string; cheer: string } | null>(null);
   const [drives, setDrives] = useState<DriveRecord[]>([]);
   const [driveId, setDriveId] = useState<string>('');
   const [file, setFile] = useState<File | null>(null);
@@ -81,6 +85,21 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
       if (previewUrl) URL.revokeObjectURL(previewUrl);
     };
   }, [previewUrl]);
+
+  useEffect(() => {
+    if (!coords) {
+      setPlaceName('');
+      return;
+    }
+    let active = true;
+    setPlaceName('Resolving location...');
+    void reverseGeocode(coords.lat, coords.lng).then((name) => {
+      if (active) setPlaceName(name);
+    });
+    return () => {
+      active = false;
+    };
+  }, [coords]);
 
   const selectedDrive = useMemo(
     () => drives.find((d) => String(d.id) === driveId) || null,
@@ -203,6 +222,9 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
 
     const snapCoords = { lat: coords.lat, lng: coords.lng, source: coords.source };
     const snapDist = geofenceDistance;
+    const snapPlace = placeName || (await reverseGeocode(coords.lat, coords.lng));
+    const snapDriveTitle = selectedDrive?.title || null;
+    setMilestoneBanner(null);
 
     setBusy(true);
     setFeedback(null);
@@ -231,6 +253,8 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
         lng: snapCoords.lng,
         distanceM: result.distanceM !== undefined && result.distanceM !== null ? result.distanceM : snapDist,
         source: snapCoords.source,
+        placeName: snapPlace,
+        driveTitle: snapDriveTitle,
       });
 
       if (result.cv) {
@@ -249,6 +273,18 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
       });
       clearSelectedPhoto();
       onQueueChange();
+      try {
+        const { count } = await supabase
+          .from('trees')
+          .select('id', { count: 'exact', head: true })
+          .eq('planted_by', userId);
+        if (typeof count === 'number') {
+          const cheer = getMilestoneCheer(count);
+          if (cheer) setMilestoneBanner(cheer);
+        }
+      } catch {
+        // Non-blocking milestone check
+      }
     } catch (err) {
       await saveToOfflineQueue(`Backend unreachable (${(err as Error).message}).`);
     } finally {
@@ -371,7 +407,7 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
                 <div className="gw-preview-overlay">
                   <span>
                     {coords
-                      ? `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)} ? ${coords.source === 'exif' ? 'EXIF' : 'LIVE'}`
+                      ? `${placeName || 'Locating area...'}${geofenceDistance !== null ? ` ? ${geofenceDistance} m from drive` : ''}`
                       : t(lang, 'capture.locking_gps')}
                   </span>
                   <button
@@ -403,6 +439,11 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
           </button>
         </form>
 
+        {!busy && milestoneBanner && (
+          <div className="gw-alert ok" style={{ fontWeight: 600 }}>
+            {milestoneBanner.icon} {milestoneBanner.title} ? {milestoneBanner.cheer}
+          </div>
+        )}
         {!busy && feedback && <div className={`gw-alert ${feedback.type}`}>{feedback.text}</div>}
       </div>
 
@@ -511,13 +552,9 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
             </div>
 
             <div className="gw-metric">
-              <div className="gw-metric-k">{t(lang, 'capture.coordinates')}</div>
-              <div className="gw-metric-v">
-                {lastSnapshot
-                  ? `${lastSnapshot.lat.toFixed(5)}, ${lastSnapshot.lng.toFixed(5)}`
-                  : coords
-                    ? `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`
-                    : '--'}
+              <div className="gw-metric-k">Location</div>
+              <div className="gw-metric-v" style={{ fontSize: 13 }}>
+                {lastSnapshot?.placeName || placeName || '--'}
               </div>
             </div>
 

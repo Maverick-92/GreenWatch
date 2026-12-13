@@ -1,7 +1,6 @@
 import { Capacitor } from '@capacitor/core';
-import { Directory, Filesystem } from '@capacitor/filesystem';
-import { Share } from '@capacitor/share';
 import { jsPDF } from 'jspdf';
+import { saveBase64ToDownloads } from './downloads';
 
 export interface CertificateData {
   volunteerName: string;
@@ -50,7 +49,7 @@ export function downloadImpactCertificate(data: CertificateData): string {
   doc.setTextColor(27, 67, 50);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
-  doc.text('GREENWATCH URBAN FORESTRY INITIATIVE • BENGALURU', w / 2, 32, { align: 'center' });
+  doc.text('GREENWATCH URBAN FORESTRY INITIATIVE - BENGALURU', w / 2, 32, { align: 'center' });
 
   doc.setFontSize(30);
   doc.text('CERTIFICATE OF ENVIRONMENTAL IMPACT', w / 2, 48, { align: 'center' });
@@ -138,26 +137,13 @@ export function downloadImpactCertificate(data: CertificateData): string {
 
   if (Capacitor.isNativePlatform()) {
     const base64Pdf = doc.output('datauristring').split(',')[1];
-    void (async () => {
-      try {
-        await Filesystem.writeFile({
-          path: filename,
-          data: base64Pdf,
-          directory: Directory.Cache,
-        });
-        const { uri } = await Filesystem.getUri({
-          path: filename,
-          directory: Directory.Cache,
-        });
-        await Share.share({
-          title: 'GreenWatch Impact Certificate',
-          url: uri,
-          dialogTitle: 'Save or share Impact Certificate PDF',
-        });
-      } catch (err) {
-        console.error('Native PDF share failed:', err);
-      }
-    })();
+    void saveBase64ToDownloads(filename, 'application/pdf', base64Pdf)
+      .then((savedPath) => {
+        window.alert(`Certificate saved to ${savedPath}`);
+      })
+      .catch((err) => {
+        console.error('Certificate download failed:', err);
+      });
     return verificationId;
   }
 
