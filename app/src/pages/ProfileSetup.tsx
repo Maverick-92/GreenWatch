@@ -8,7 +8,7 @@ interface ProfileSetupProps {
   onDone: (profile: { name: string; role: string; org_or_usn: string }) => void;
 }
 
-const USN_REGEX = /^\d[A-Z]{2}\d{2}[A-Z]{2}\d{3}-T$/;
+const USN_REGEX = /^\d[A-Z]{2}\d{2}[A-Z]{2}\d{3}(-T)?$/;
 
 function normalizeIndianPhone(raw: string): string | null {
   const digits = raw.replace(/\D/g, '');
@@ -51,7 +51,7 @@ export default function ProfileSetup({ userId, defaultName, onDone }: ProfileSet
 
     if (role === 'volunteer') {
       if (!USN_REGEX.test(normalizedUsn)) {
-        setError('USN must strictly match format: 1RN24CS001-T (1 digit, 2 letters, 2 digits, 2 letters, 3 digits, -T).');
+        setError('USN must match format: 1RN25CS001 (or 1RN25CS001-T for transfer students).');
         return;
       }
     } else if (orgOrUsn.trim().length < 3) {
@@ -131,7 +131,7 @@ export default function ProfileSetup({ userId, defaultName, onDone }: ProfileSet
               onChange={(e) =>
                 setOrgOrUsn(role === 'volunteer' ? e.target.value.toUpperCase() : e.target.value)
               }
-              placeholder={role === 'volunteer' ? '1RN24CS001-T' : 'e.g., RNSIT NSS / Green NGO'}
+              placeholder={role === 'volunteer' ? '1RN25CS001 or 1RN25CS001-T' : 'e.g., RNSIT NSS / Green NGO'}
             />
             {role === 'volunteer' && (
               <div
@@ -142,10 +142,10 @@ export default function ProfileSetup({ userId, defaultName, onDone }: ProfileSet
                 }}
               >
                 {!orgOrUsn
-                  ? 'Format: 1RN24CS001-T'
+                  ? 'Format: 1RN25CS001 (or 1RN25CS001-T)'
                   : isUsnValid
                     ? 'Valid USN format'
-                    : 'Must match format: 1RN24CS001-T'}
+                    : 'Must match 1RN25CS001 or 1RN25CS001-T'}
               </div>
             )}
           </div>

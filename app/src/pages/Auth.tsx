@@ -11,7 +11,7 @@ interface AuthProps {
   onCancel?: () => void;
 }
 
-const USN_REGEX = /^\d[A-Z]{2}\d{2}[A-Z]{2}\d{3}-T$/;
+const USN_REGEX = /^\d[A-Z]{2}\d{2}[A-Z]{2}\d{3}(-T)?$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 function normalizeIndianPhone(raw: string): string | null {
@@ -78,7 +78,7 @@ export default function Auth({
         if (!USN_REGEX.test(normalizedUsn)) {
           setMessage({
             type: 'danger',
-            text: 'USN must strictly match format: 1RN24CS001-T (1 digit, 2 letters, 2 digits, 2 letters, 3 digits, -T).',
+            text: 'USN must match format: 1RN25CS001 (or 1RN25CS001-T for transfer students).',
           });
           return;
         }
@@ -412,7 +412,7 @@ export default function Auth({
                       onChange={(e) =>
                         setOrgOrUsn(role === 'volunteer' ? e.target.value.toUpperCase() : e.target.value)
                       }
-                      placeholder={role === 'volunteer' ? '1RN24CS001-T' : 'e.g., RNSIT NSS / Green NGO'}
+                      placeholder={role === 'volunteer' ? '1RN25CS001 or 1RN25CS001-T' : 'e.g., RNSIT NSS / Green NGO'}
                     />
                     {role === 'volunteer' && (
                       <div
@@ -427,10 +427,10 @@ export default function Auth({
                         }}
                       >
                         {!orgOrUsn
-                          ? 'Format: 1RN24CS001-T'
+                          ? 'Format: 1RN25CS001 (or 1RN25CS001-T)'
                           : isUsnValid
                             ? 'Valid USN format'
-                            : 'Must match format: 1RN24CS001-T'}
+                            : 'Must match 1RN25CS001 or 1RN25CS001-T'}
                       </div>
                     )}
                   </div>
