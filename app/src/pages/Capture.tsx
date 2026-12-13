@@ -129,6 +129,67 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
   }
 
   async function lockLiveGps(sizeNote = '') {
+    setFeedback({ type: 'info', text: `Acquiring device location${sizeNote}...` });
+    try {
+      const fix = await acquireDeviceGps(() => {
+        setFeedback({ type: 'info', text: t(lang, 'capture.gps_prompt_opened') });
+      });
+      setCoords({
+        lat: fix.lat,
+        lng: fix.lng,
+        source: 'live_gps',
+      });
+      setFeedback({ type: 'ok', text: t(lang, 'capture.msg_gps_locked') });
+    } catch (err) {
+      setFeedback({
+        type: 'danger',
+        text: err instanceof Error ? err.message : t(lang, 'capture.msg_gps_denied'),
+      });
+    }
+  }
+
+  async function handlePhotoChange(e: ChangeEvent<HTMLInputElement>) {
+    const picked = e.target.files?.[0];
+    if (!picked) return;
+
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setPreviewUrl(URL.createObjectURL(picked));
+    setCoords(null);
+    setLastCv(null);
+    setLastAutoVerified(null);
+    setFeedback({ type: 'info', text: t(lang, 'capture.msg_inspecting') });
+
+    // 1. Read EXIF GPS from the original file BEFORE canvas downscaling
+    let exifLocked = false;
+    try {
+      const gps = await exifr.gps(picked);
+      if (gps?.latitude && gps?.longitude) {
+        setCoords({
+          lat: Number(gps.latitude.toFixed(6)),
+          lng: Number(gps.longitude.toFixed(6)),
+          source: 'exif',
+        });
+        exifLocked = true;
+      }
+    } catch {
+      // Fallback to live GPS below
+    }
+
+    // 2. Downscale large camera photos to <= 1600px JPEG (~250-350 KB)
+    const { file: optimized, originalBytes, compressedBytes, wasCompressed } = await compressPhoto(picked);
+    setFile(optimized);
+    const sizeNote = wasCompressed
+      ? ` (${(originalBytes / 1024).toFixed(0)} KB -> ${(compressedBytes / 1024).toFixed(0)} KB)`
+      : '';
+
+    if (exifLocked) {
+      setFeedback({
+        type: 'ok',
+        text: `Coordinates extracted from photo EXIF${sizeNote}.`,
+      });
+      return;
+    }
+
     await lockLiveGps(sizeNote);
   }
 
