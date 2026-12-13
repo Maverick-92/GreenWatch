@@ -11,6 +11,20 @@ interface AuthProps {
   onCancel?: () => void;
 }
 
+const USN_REGEX = /^\d[A-Z]{2}\d{2}[A-Z]{2}\d{3}-T$/;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+function normalizeIndianPhone(raw: string): string | null {
+  const digits = raw.replace(/\D/g, '');
+  const ten = digits.length === 12 && digits.startsWith('91')
+    ? digits.slice(2)
+    : digits.length === 11 && digits.startsWith('0')
+      ? digits.slice(1)
+      : digits;
+  if (!/^[6-9]\d{9}$/.test(ten)) return null;
+  return `+91${ten}`;
+}
+
 export default function Auth({
   initialMode = 'login',
   initialRole = 'volunteer',
@@ -18,57 +32,185 @@ export default function Auth({
   onCancel,
 }: AuthProps) {
   const lang = useLang();
-  const [mode, setMode] = useState<'login' | 'signup'>(initialMode);
+  const [mode, setMode] = useState<'login' | 'signup' | 'verify_otp'>(initialMode);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<'volunteer' | 'ngo_admin'>(initialRole);
   const [orgOrUsn, setOrgOrUsn] = useState('');
   const [phone, setPhone] = useState('');
+  const [otpCode, setOtpCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<{ type: 'ok' | 'danger' | 'info'; text: string } | null>(null);
 
+  const normalizedUsn = orgOrUsn.trim().toUpperCase();
+  const isUsnValid = USN_REGEX.test(normalizedUsn);
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    setLoading(true);
     setMessage(null);
 
-    try {
-      if (mode === 'signup') {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!EMAIL_REGEX.test(cleanEmail)) {
+      setMessage({ type: 'danger', text: 'Enter a valid email address (e.g., name@rnsit.ac.in).' });
+      return;
+    }
+
+    if (mode === 'signup') {
+      const cleanName = name.trim();
+      if (cleanName.length < 2 || !/^[A-Za-z.\s]+$/.test(cleanName)) {
+        setMessage({ type: 'danger', text: 'Enter your real full name using letters only.' });
+        return;
+      }
+
+      const cleanPhone = normalizeIndianPhone(phone);
+      if (!cleanPhone) {
+        setMessage({ type: 'danger', text: 'Enter a valid 10-digit Indian mobile number (starts with 6-9).' });
+        return;
+      }
+
+      if (role === 'volunteer') {
+        if (!USN_REGEX.test(normalizedUsn)) {
+          setMessage({
+            type: 'danger',
+            text: 'USN must strictly match format: 1RN24CS001-T (1 digit, 2 letters, 2 digits, 2 letters, 3 digits, -T).',
+          });
+          return;
+        }
+      } else if (orgOrUsn.trim().length < 3) {
+        setMessage({ type: 'danger', text: 'Enter your NGO or college department name (min 3 characters).' });
+        return;
+      }
+
+      if (password.length < 8 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+        setMessage({ type: 'danger', text: 'Password must be at least 8 characters and include both letters and numbers.' });
+        return;
+      }
+
+      setLoading(true);
+      try {
+        const finalOrgOrUsn = role === 'volunteer' ? normalizedUsn : orgOrUsn.trim();
+        const isNative = Capacitor.isNativePlatform();
         const { data, error } = await supabase.auth.signUp({
-          email: email.trim(),
+          email: cleanEmail,
           password,
           options: {
+            emailRedirectTo: isNative ? 'com.rnsit.greenwatch://login-callback' : window.location.origin,
             data: {
-              name: name.trim() || email.split('@')[0],
+              name: cleanName,
               role,
-              org_or_usn: orgOrUsn.trim() || null,
-              phone: phone.trim() || null,
+              org_or_usn: finalOrgOrUsn,
+              phone: cleanPhone,
             },
           },
         });
         if (error) throw error;
 
+        if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+          setMessage({ type: 'danger', text: 'An account with this email already exists. Please sign in instead.' });
+          setMode('login');
+          return;
+        }
+
         if (data.session) {
-          if (data.user && phone.trim()) {
-            await supabase.from('users').update({ phone: phone.trim() }).eq('id', data.user.id);
+          if (data.user) {
+            await supabase
+              .from('users')
+              .update({ name: cleanName, role, org_or_usn: finalOrgOrUsn, phone: cleanPhone })
+              .eq('id', data.user.id);
           }
           onAuthSuccess();
         } else {
+          setOtpCode('');
+          setMode('verify_otp');
           setMessage({
-            type: 'ok',
-            text: t(lang, 'auth.account_created'),
+            type: 'info',
+            text: `We sent a 6-digit verification code to ${cleanEmail}. Enter it below to activate your account.`,
           });
-          setMode('login');
         }
-      } else {
-        const { error } = await supabase.auth.signInWithPassword({
-          email: email.trim(),
-          password,
-        });
-        if (error) throw error;
-        onAuthSuccess();
+      } catch (err) {
+        setMessage({ type: 'danger', text: (err as Error).message });
+      } finally {
+        setLoading(false);
       }
+      return;
+    }
+
+    // Login flow
+    setLoading(true);
+    try {
+      const { error } = await supabase.auth.signInWithPassword({
+        email: cleanEmail,
+        password,
+      });
+      if (error) {
+        if (/email not confirmed/i.test(error.message)) {
+          setMode('verify_otp');
+          setMessage({
+            type: 'info',
+            text: 'Your email is not verified yet. Enter the 6-digit code sent to your inbox or tap Resend Code.',
+          });
+          return;
+        }
+        throw error;
+      }
+      onAuthSuccess();
+    } catch (err) {
+      setMessage({ type: 'danger', text: (err as Error).message });
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleVerifyOtp(e: FormEvent) {
+    e.preventDefault();
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanToken = otpCode.replace(/\D/g, '');
+    if (cleanToken.length < 6) {
+      setMessage({ type: 'danger', text: 'Enter the 6-digit verification code sent to your email.' });
+      return;
+    }
+    setLoading(true);
+    setMessage(null);
+    try {
+      const { data, error } = await supabase.auth.verifyOtp({
+        email: cleanEmail,
+        token: cleanToken,
+        type: 'signup',
+      });
+      if (error) throw error;
+      if (data.user) {
+        const cleanPhone = normalizeIndianPhone(phone);
+        const finalOrgOrUsn = role === 'volunteer' ? normalizedUsn : orgOrUsn.trim();
+        if (cleanPhone || finalOrgOrUsn) {
+          await supabase
+            .from('users')
+            .update({
+              ...(name.trim() ? { name: name.trim() } : {}),
+              ...(cleanPhone ? { phone: cleanPhone } : {}),
+              ...(finalOrgOrUsn ? { org_or_usn: finalOrgOrUsn } : {}),
+              role,
+            })
+            .eq('id', data.user.id);
+        }
+      }
+      onAuthSuccess();
+    } catch (err) {
+      setMessage({ type: 'danger', text: (err as Error).message });
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleResendOtp() {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!EMAIL_REGEX.test(cleanEmail)) return;
+    setLoading(true);
+    setMessage(null);
+    try {
+      const { error } = await supabase.auth.resend({ type: 'signup', email: cleanEmail });
+      if (error) throw error;
+      setMessage({ type: 'ok', text: `New verification code sent to ${cleanEmail}.` });
     } catch (err) {
       setMessage({ type: 'danger', text: (err as Error).message });
     } finally {
@@ -129,119 +271,187 @@ export default function Auth({
           )}
         </div>
 
-        <button
-          type="button"
-          className="gw-btn secondary full"
-          disabled={loading}
-          onClick={handleGoogleLogin}
-          style={{ marginBottom: 14 }}
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24">
-            <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
-            <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
-            <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z" />
-            <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
-          </svg>
-          {t(lang, 'auth.google')}
-        </button>
+        {mode === 'verify_otp' ? (
+          <form onSubmit={handleVerifyOtp}>
+            <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 6 }}>Verify Your Email</div>
+            <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', marginBottom: 14 }}>
+              Enter the 6-digit code sent to <strong>{email.trim().toLowerCase()}</strong>.
+            </div>
 
-        <div style={{ textAlign: 'center', fontSize: 12, color: 'var(--ink-tertiary)', marginBottom: 14 }}>
-          {t(lang, 'auth.or_email')}
-        </div>
+            <div className="gw-field">
+              <label className="gw-label">6-Digit Verification Code</label>
+              <input
+                className="gw-input"
+                type="text"
+                inputMode="numeric"
+                maxLength={8}
+                required
+                value={otpCode}
+                onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
+                placeholder="123456"
+                style={{ letterSpacing: 4, fontWeight: 700, textAlign: 'center', fontSize: 18 }}
+              />
+            </div>
 
-        <div className="gw-segmented">
-          <button
-            type="button"
-            className={`gw-seg-btn ${mode === 'login' ? 'active' : ''}`}
-            onClick={() => setMode('login')}
-          >
-            {t(lang, 'auth.sign_in')}
-          </button>
-          <button
-            type="button"
-            className={`gw-seg-btn ${mode === 'signup' ? 'active' : ''}`}
-            onClick={() => setMode('signup')}
-          >
-            {t(lang, 'auth.register')}
-          </button>
-        </div>
+            <button className="gw-btn primary full" type="submit" disabled={loading}>
+              {loading ? 'Verifying...' : 'Verify & Sign In'}
+            </button>
 
-        <form onSubmit={handleSubmit}>
-          {mode === 'signup' && (
-            <>
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 12, gap: 8 }}>
+              <button type="button" className="gw-btn sm secondary" disabled={loading} onClick={handleResendOtp}>
+                Resend Code
+              </button>
+              <button type="button" className="gw-btn sm" disabled={loading} onClick={() => setMode('signup')}>
+                Change Email
+              </button>
+            </div>
+          </form>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="gw-btn secondary full"
+              disabled={loading}
+              onClick={handleGoogleLogin}
+              style={{ marginBottom: 14 }}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24">
+                <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+                <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+                <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z" />
+                <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
+              </svg>
+              {t(lang, 'auth.google')}
+            </button>
+
+            <div style={{ textAlign: 'center', fontSize: 12, color: 'var(--ink-tertiary)', marginBottom: 14 }}>
+              {t(lang, 'auth.or_email')}
+            </div>
+
+            <div className="gw-segmented">
+              <button
+                type="button"
+                className={`gw-seg-btn ${mode === 'login' ? 'active' : ''}`}
+                onClick={() => { setMode('login'); setMessage(null); }}
+              >
+                {t(lang, 'auth.sign_in')}
+              </button>
+              <button
+                type="button"
+                className={`gw-seg-btn ${mode === 'signup' ? 'active' : ''}`}
+                onClick={() => { setMode('signup'); setMessage(null); }}
+              >
+                {t(lang, 'auth.register')}
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmit}>
+              {mode === 'signup' && (
+                <>
+                  <div className="gw-field">
+                    <label className="gw-label">{t(lang, 'auth.full_name')}</label>
+                    <input
+                      className="gw-input"
+                      required
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder={t(lang, 'auth.name_placeholder')}
+                    />
+                  </div>
+                  <div className="gw-field">
+                    <label className="gw-label">{t(lang, 'auth.phone', 'Phone Number')}</label>
+                    <input
+                      className="gw-input"
+                      type="tel"
+                      inputMode="numeric"
+                      required
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder={t(lang, 'auth.phone_placeholder', 'e.g., 9876543210')}
+                    />
+                  </div>
+                  <div className="gw-field">
+                    <label className="gw-label">{t(lang, 'auth.role')}</label>
+                    <select
+                      className="gw-select"
+                      value={role}
+                      onChange={(e) => {
+                        setRole(e.target.value as 'volunteer' | 'ngo_admin');
+                        setOrgOrUsn('');
+                      }}
+                    >
+                      <option value="volunteer">{t(lang, 'auth.role_volunteer')}</option>
+                      <option value="ngo_admin">{t(lang, 'auth.role_admin')}</option>
+                    </select>
+                  </div>
+                  <div className="gw-field">
+                    <label className="gw-label">
+                      {role === 'volunteer' ? 'USN (Required)' : 'Organization / Department (Required)'}
+                    </label>
+                    <input
+                      className="gw-input"
+                      required
+                      maxLength={role === 'volunteer' ? 12 : 80}
+                      value={orgOrUsn}
+                      onChange={(e) =>
+                        setOrgOrUsn(role === 'volunteer' ? e.target.value.toUpperCase() : e.target.value)
+                      }
+                      placeholder={role === 'volunteer' ? '1RN24CS001-T' : 'e.g., RNSIT NSS / Green NGO'}
+                    />
+                    {role === 'volunteer' && (
+                      <div
+                        style={{
+                          fontSize: 11.5,
+                          marginTop: 4,
+                          color: !orgOrUsn
+                            ? 'var(--ink-tertiary)'
+                            : isUsnValid
+                              ? '#1b4332'
+                              : '#b91c1c',
+                        }}
+                      >
+                        {!orgOrUsn
+                          ? 'Format: 1RN24CS001-T'
+                          : isUsnValid
+                            ? 'Valid USN format'
+                            : 'Must match format: 1RN24CS001-T'}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+
               <div className="gw-field">
-                <label className="gw-label">{t(lang, 'auth.full_name')}</label>
+                <label className="gw-label">{t(lang, 'auth.email')}</label>
                 <input
                   className="gw-input"
+                  type="email"
                   required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder={t(lang, 'auth.name_placeholder')}
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="name@rnsit.ac.in"
                 />
               </div>
+
               <div className="gw-field">
-                <label className="gw-label">{t(lang, 'auth.phone')}</label>
+                <label className="gw-label">{t(lang, 'auth.password')}</label>
                 <input
                   className="gw-input"
-                  type="tel"
+                  type="password"
                   required
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder={t(lang, 'auth.phone_placeholder')}
+                  minLength={mode === 'signup' ? 8 : 6}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={mode === 'signup' ? 'Min 8 chars (letters + numbers)' : t(lang, 'auth.password_placeholder')}
                 />
               </div>
-              <div className="gw-field">
-                <label className="gw-label">{t(lang, 'auth.role')}</label>
-                <select
-                  className="gw-select"
-                  value={role}
-                  onChange={(e) => setRole(e.target.value as 'volunteer' | 'ngo_admin')}
-                >
-                  <option value="volunteer">{t(lang, 'auth.role_volunteer')}</option>
-                  <option value="ngo_admin">{t(lang, 'auth.role_admin')}</option>
-                </select>
-              </div>
-              <div className="gw-field">
-                <label className="gw-label">{t(lang, 'auth.org_optional')}</label>
-                <input
-                  className="gw-input"
-                  value={orgOrUsn}
-                  onChange={(e) => setOrgOrUsn(e.target.value)}
-                  placeholder={t(lang, 'auth.org_placeholder')}
-                />
-              </div>
-            </>
-          )}
 
-          <div className="gw-field">
-            <label className="gw-label">{t(lang, 'auth.email')}</label>
-            <input
-              className="gw-input"
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="name@rnsit.ac.in"
-            />
-          </div>
-
-          <div className="gw-field">
-            <label className="gw-label">{t(lang, 'auth.password')}</label>
-            <input
-              className="gw-input"
-              type="password"
-              required
-              minLength={6}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder={t(lang, 'auth.password_placeholder')}
-            />
-          </div>
-
-          <button className="gw-btn primary full" type="submit" disabled={loading}>
-            {loading ? t(lang, 'auth.authenticating') : mode === 'signup' ? t(lang, 'auth.create_account') : t(lang, 'auth.sign_in')}
-          </button>
-        </form>
+              <button className="gw-btn primary full" type="submit" disabled={loading}>
+                {loading ? t(lang, 'auth.authenticating') : mode === 'signup' ? t(lang, 'auth.create_account') : t(lang, 'auth.sign_in')}
+              </button>
+            </form>
+          </>
+        )}
 
         {message && <div className={`gw-alert ${message.type}`}>{message.text}</div>}
       </div>
