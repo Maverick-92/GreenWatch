@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { t, useLang } from '../lib/i18n';
 import { reverseGeocode } from '../lib/geocoding';
 import { acquireDeviceGps } from '../lib/location';
+import { materializeFileInRam } from '../lib/fileMemory';
 
 interface GpsFix {
   lat: number;
@@ -76,6 +77,7 @@ export function CuttingAlert({ supabase }: { supabase: SupabaseClient }) {
 
       const { error } = await supabase.from('cutting_reports').insert({
         description: description.trim() || 'Illegal tree cutting reported',
+        note: description.trim() || 'Illegal tree cutting reported',
         photo_url: photoUrl,
         location_geom: `SRID=4326;POINT(${coords.lng} ${coords.lat})`,
       });
@@ -125,7 +127,7 @@ export function CuttingAlert({ supabase }: { supabase: SupabaseClient }) {
             type="file"
             accept="image/*"
             capture="environment"
-            onChange={(e) => setFile(e.target.files?.[0] || null)}
+            onChange={async (e) => { const raw = e.target.files?.[0]; if (!raw) { setFile(null); return; } try { setFile(await materializeFileInRam(raw)); } catch { setMsg({ type: 'err', text: 'Could not read photo. Please select it again.' }); } }}
           />
           {previewUrl && (
             <div style={{ marginTop: 10, display: 'grid', gap: 8 }}>

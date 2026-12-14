@@ -2,6 +2,7 @@ import { t, useLang } from '../lib/i18n';
 import { type ChangeEvent, type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import exifr from 'exifr';
 import { compressPhoto } from '../lib/imageCompress';
+import { materializeFileInRam } from '../lib/fileMemory';
 import { supabase } from '../lib/supabaseClient';
 import { reverseGeocode } from '../lib/geocoding';
 import { acquireDeviceGps } from '../lib/location';
@@ -149,8 +150,15 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
   }
 
   async function handlePhotoChange(e: ChangeEvent<HTMLInputElement>) {
-    const picked = e.target.files?.[0];
-    if (!picked) return;
+    const rawPicked = e.target.files?.[0];
+    if (!rawPicked) return;
+    let picked: File;
+    try {
+      picked = await materializeFileInRam(rawPicked);
+    } catch {
+      setFeedback({ type: 'danger', text: 'Could not read photo from storage. Please select it again.' });
+      return;
+    }
 
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     setPreviewUrl(URL.createObjectURL(picked));
@@ -411,7 +419,7 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
                 <div className="gw-preview-overlay">
                   <span>
                     {coords
-                      ? `${placeName || 'Locating area...'}${geofenceDistance !== null ? ` ? ${geofenceDistance} m ${t(lang, 'capture.from_drive')}` : ''}`
+                      ? `${placeName || 'Locating area...'}${geofenceDistance !== null ? ` \u00b7 ${geofenceDistance} m ${t(lang, 'capture.from_drive')}` : ''}`
                       : t(lang, 'capture.locking_gps')}
                   </span>
                   <button
@@ -456,7 +464,7 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
 
         {!busy && milestoneBanner && (
           <div className="gw-alert ok" style={{ fontWeight: 600 }}>
-            {milestoneBanner.icon} {milestoneBanner.title} ? {milestoneBanner.cheer}
+            {milestoneBanner.icon} {milestoneBanner.title} {'\u2014'} {milestoneBanner.cheer}
           </div>
         )}
         {!busy && feedback && <div className={`gw-alert ${feedback.type}`}>{feedback.text}</div>}

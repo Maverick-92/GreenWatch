@@ -4,6 +4,7 @@ import { AdminDashboard } from './pages/AdminDashboard';
 import CreateDrive from './pages/CreateDrive';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { VolunteerBadgesAndLeaderboard } from './components/VolunteerBadgesAndLeaderboard';
+import { GoogleOtpGate } from './components/GoogleOtpGate';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './lib/supabaseClient';
@@ -26,6 +27,17 @@ interface UserProfile {
   name: string;
   role: string;
   org_or_usn: string | null;
+  organization_id: string | null;
+  org_name: string | null;
+  org_type: string | null;
+  branch: string | null;
+  semester: number | null;
+}
+
+interface DriveNotif {
+  id: number;
+  message: string;
+  created_at: string;
 }
 
 const TAB_META: Record<TabKey, { label: string; title: string }> = {
@@ -118,6 +130,8 @@ export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [profileLoaded, setProfileLoaded] = useState(false);
+  const [googleOtpPassed, setGoogleOtpPassed] = useState(false);
+  const [driveNotifs, setDriveNotifs] = useState<DriveNotif[]>([]);
   const [authModal, setAuthModal] = useState<{ mode: 'login' | 'signup'; role: 'volunteer' | 'ngo_admin' } | null>(
     null
   );
@@ -187,7 +201,7 @@ export default function App() {
   useEffect(() => {
     const sub = CapApp.addListener('appUrlOpen', async ({ url }) => {
       if (!url.startsWith('com.rnsit.greenwatch://login-callback')) return;
-      await Browser.close().catch(() => { });
+      await Browser.close().catch(() => {});
 
       const parsed = new URL(url);
       const code = parsed.searchParams.get('code');
@@ -213,19 +227,64 @@ export default function App() {
     if (!session?.user) {
       setProfile(null);
       setProfileLoaded(false);
+      setGoogleOtpPassed(false);
+      setDriveNotifs([]);
       return;
     }
+
+    const uid = session.user.id;
+    const isGoogle = session.user.app_metadata?.provider === 'google';
+    const alreadyOk = sessionStorage.getItem(`gw_google_otp_verified_${uid}`) === '1';
+    setGoogleOtpPassed(!isGoogle || alreadyOk);
+
     supabase
       .from('users')
-      .select('name, role, org_or_usn')
-      .eq('id', session.user.id)
+      .select('name, role, org_or_usn, organization_id, branch, semester')
+      .eq('id', uid)
       .maybeSingle()
-      .then(({ data }) => {
-        if (data) setProfile(data as UserProfile);
+      .then(async ({ data }) => {
+        if (data) {
+          let orgName: string | null = null;
+          let orgType: string | null = null;
+          if (data.organization_id) {
+            const { data: orgRow } = await supabase
+              .from('organizations')
+              .select('name, org_type')
+              .eq('id', data.organization_id)
+              .maybeSingle();
+            if (orgRow) {
+              orgName = orgRow.name as string;
+              orgType = orgRow.org_type as string;
+            }
+          }
+          setProfile({
+            name: data.name as string,
+            role: data.role as string,
+            org_or_usn: (data.org_or_usn as string | null) ?? null,
+            organization_id: (data.organization_id as string | null) ?? null,
+            org_name: orgName,
+            org_type: orgType,
+            branch: (data.branch as string | null) ?? null,
+            semester: (data.semester as number | null) ?? null,
+          });
+        }
         setProfileLoaded(true);
       });
+
+    // Load unread org drive notifications for this user
+    supabase
+      .from('drive_notifications')
+      .select('id, message, created_at')
+      .eq('recipient_user_id', uid)
+      .eq('is_read', false)
+      .order('created_at', { ascending: false })
+      .limit(5)
+      .then(({ data }) => {
+        if (data) setDriveNotifs(data as DriveNotif[]);
+      });
+
     refreshPending();
-  }, [session, refreshPending]);
+  }, [session, refreshPending, drivesVersion]);
 
   useEffect(() => {
     const handleOnline = () => {
@@ -241,6 +300,11 @@ export default function App() {
       window.removeEventListener('offline', handleOffline);
     };
   }, [session, runSync]);
+
+  async function markNotifRead(id: number) {
+    setDriveNotifs((prev) => prev.filter((n) => n.id !== id));
+    await supabase.from('drive_notifications').update({ is_read: true }).eq('id', id);
+  }
 
   if (authModal && !session) {
     return (
@@ -258,11 +322,26 @@ export default function App() {
     );
   }
 
-  if (session && profileLoaded && profile && !profile.org_or_usn) {
+  // Google Sign-In -> 6-digit Gmail OTP verification gate
+  if (session?.user && session.user.app_metadata?.provider === 'google' && !googleOtpPassed) {
+    return (
+      <GoogleOtpGate
+        userId={session.user.id}
+        email={session.user.email || ''}
+        displayName={profile?.name || (session.user.user_metadata?.full_name as string | undefined)}
+        onVerified={() => setGoogleOtpPassed(true)}
+        onSignOut={() => void supabase.auth.signOut()}
+      />
+    );
+  }
+
+  if (session && profileLoaded && profile && (!profile.org_or_usn || !profile.organization_id)) {
     return (
       <ProfileSetup
         userId={session.user.id}
         defaultName={profile.name || session.user.email?.split('@')[0] || 'Volunteer'}
+        defaultRole={profile.role}
+        defaultOrgOrUsn={profile.org_or_usn}
         onDone={(updated) => setProfile(updated)}
       />
     );
@@ -273,11 +352,14 @@ export default function App() {
       <CreateDrive
         supabase={supabase}
         organizerId={session.user.id}
+        organizationId={profile?.organization_id}
+        orgName={profile?.org_name}
+        orgType={profile?.org_type}
         onBack={() => setShowCreateDrive(false)}
-        onCreated={() => {
+        onCreated={(summary) => {
           setShowCreateDrive(false);
           setDrivesVersion((v) => v + 1);
-          setSyncNotice('New plantation drive created and live across the system.');
+          setSyncNotice(summary || 'New plantation drive created and live across your organization.');
         }}
       />
     );
@@ -298,7 +380,7 @@ export default function App() {
             <div>
               <div className="gw-logo-title">GreenWatch</div>
               <div className="gw-logo-tag">
-                {appRole === 'public' ? 'Public Citizen Portal' : 'Field Verification Portal'}
+                {profile?.org_name || (appRole === 'public' ? 'Public Citizen Portal' : 'Field Verification Portal')}
               </div>
             </div>
           </div>
@@ -324,8 +406,9 @@ export default function App() {
               <div>
                 <div className="gw-user-name">{profile?.name || session.user.email}</div>
                 <div className="gw-user-role">
-                  {appRole === 'ngo_admin' ? 'NGO / FACULTY ADMIN' : 'VOLUNTEER'}
-                  {profile?.org_or_usn ? ` · ${profile.org_or_usn}` : ''}
+                  {appRole === 'ngo_admin' ? 'ORG ADMIN' : 'VOLUNTEER'}
+                  {profile?.org_name ? ` \u00b7 ${profile.org_name}` : ''}
+                  {profile?.org_or_usn && appRole === 'volunteer' ? ` \u00b7 ${profile.org_or_usn}` : ''}
                 </div>
               </div>
               <button
@@ -414,7 +497,7 @@ export default function App() {
               ))}
             </div>
 
-            <span className={`gw-badge ${isOnline ? t(lang, 'label.online') : t(lang, 'label.offline')}`}>
+            <span className={`gw-badge ${isOnline ? 'ok' : 'warn'}`}>
               <span className="gw-dot" />
               {isOnline ? t(lang, 'label.online') : t(lang, 'label.offline')}
             </span>
@@ -438,7 +521,6 @@ export default function App() {
               >
                 Sign In
               </button>
-
             )}
 
             {session && (
@@ -455,8 +537,36 @@ export default function App() {
 
         <main className="gw-main">
           {syncNotice && (
-            <div className="gw-alert info" style={{ marginTop: 0, marginBottom: 16 }}>
+            <div className="gw-alert info" style={{ marginTop: 0, marginBottom: 14 }}>
               {syncNotice}
+            </div>
+          )}
+
+          {/* Targeted Organization Drive Notifications (only for this volunteer's org & cohort) */}
+          {session && driveNotifs.length > 0 && (
+            <div style={{ display: 'grid', gap: 8, marginBottom: 14 }}>
+              {driveNotifs.map((n) => (
+                <div
+                  key={n.id}
+                  className="gw-alert ok"
+                  style={{
+                    margin: 0,
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 10,
+                  }}
+                >
+                  <span style={{ fontSize: 13 }}>{n.message}</span>
+                  <button
+                    type="button"
+                    className="gw-btn sm secondary"
+                    onClick={() => void markNotifRead(n.id)}
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              ))}
             </div>
           )}
 
@@ -486,10 +596,14 @@ export default function App() {
 
             {tab === 'cutting' && <CuttingAlert supabase={supabase} />}
 
-            {tab === 'admin' && appRole === 'ngo_admin' && (
+            {tab === 'admin' && appRole === 'ngo_admin' && session && (
               <AdminDashboard
                 key={`adm-${drivesVersion}`}
                 supabase={supabase}
+                userId={session.user.id}
+                organizationId={profile?.organization_id}
+                orgName={profile?.org_name}
+                orgType={profile?.org_type}
                 onOpenCreateDrive={() => setShowCreateDrive(true)}
               />
             )}

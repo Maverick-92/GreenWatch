@@ -1,8 +1,9 @@
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
 import { Capacitor } from '@capacitor/core';
 import { Browser } from '@capacitor/browser';
 import { t, useLang } from '../lib/i18n';
+import type { Organization } from '../lib/orgs';
 
 interface AuthProps {
   initialMode?: 'login' | 'signup';
@@ -13,6 +14,7 @@ interface AuthProps {
 
 const USN_REGEX = /^\d[A-Z]{2}\d{2}[A-Z]{2}\d{3}(-T)?$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const BRANCHES = ['CSE', 'CSE (AI & ML)', 'CSE (DS)', 'ISE', 'ECE', 'EEE', 'MECH', 'CIVIL', 'OTHER'];
 
 function normalizeIndianPhone(raw: string): string | null {
   const digits = raw.replace(/\D/g, '');
@@ -39,8 +41,32 @@ export default function Auth({
   const [role, setRole] = useState<'volunteer' | 'ngo_admin'>(initialRole);
   const [orgOrUsn, setOrgOrUsn] = useState('');
   const [phone, setPhone] = useState('');
+  const [branch, setBranch] = useState('CSE (AI & ML)');
+  const [semester, setSemester] = useState('3');
+
+  // Dynamic organizations loaded live from Supabase (zero hardcoded orgs)
+  const [orgs, setOrgs] = useState<Organization[]>([]);
+  const [selectedOrgId, setSelectedOrgId] = useState('');
+  const [adminOrgAction, setAdminOrgAction] = useState<'create' | 'join'>('create');
+  const [newOrgName, setNewOrgName] = useState('');
+  const [newOrgType, setNewOrgType] = useState<'nss' | 'ngo' | 'municipal'>('nss');
+
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<{ type: 'ok' | 'danger' | 'info'; text: string } | null>(null);
+
+  useEffect(() => {
+    supabase
+      .from('organizations')
+      .select('id, name, org_type, join_code')
+      .order('name', { ascending: true })
+      .then(({ data }) => {
+        const list = (data || []) as Organization[];
+        setOrgs(list);
+        if (list.length > 0) {
+          setSelectedOrgId(list[0].id);
+        }
+      });
+  }, []);
 
   const normalizedUsn = orgOrUsn.trim().toUpperCase();
   const isUsnValid = USN_REGEX.test(normalizedUsn);
@@ -82,9 +108,20 @@ export default function Auth({
           });
           return;
         }
-      } else if (orgOrUsn.trim().length < 3) {
-        setMessage({ type: 'danger', text: 'Enter your NGO or college department name (min 3 characters).' });
-        return;
+        if (orgs.length > 0 && !selectedOrgId) {
+          setMessage({ type: 'danger', text: 'Select your NGO or College NSS organization.' });
+          return;
+        }
+      } else {
+        if (adminOrgAction === 'create' || orgs.length === 0) {
+          if (newOrgName.trim().length < 3) {
+            setMessage({ type: 'danger', text: 'Enter your new Organization / NSS name (min 3 characters).' });
+            return;
+          }
+        } else if (!selectedOrgId) {
+          setMessage({ type: 'danger', text: 'Select an existing organization or switch to Create New.' });
+          return;
+        }
       }
 
       if (password.length < 8 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
@@ -94,7 +131,15 @@ export default function Auth({
 
       setLoading(true);
       try {
-        const finalOrgOrUsn = role === 'volunteer' ? normalizedUsn : orgOrUsn.trim();
+        const isCreatingNewOrg = role === 'ngo_admin' && (adminOrgAction === 'create' || orgs.length === 0);
+        const chosenOrgObj = orgs.find((o) => o.id === selectedOrgId);
+        const finalOrgOrUsn =
+          role === 'volunteer'
+            ? normalizedUsn
+            : isCreatingNewOrg
+              ? newOrgName.trim()
+              : chosenOrgObj?.name || newOrgName.trim();
+
         const { data, error } = await supabase.auth.signUp({
           email: cleanEmail,
           password,
@@ -105,6 +150,11 @@ export default function Auth({
               role,
               org_or_usn: finalOrgOrUsn,
               phone: cleanPhone,
+              organization_id: isCreatingNewOrg ? '' : selectedOrgId,
+              new_org_name: isCreatingNewOrg ? newOrgName.trim() : '',
+              org_type: newOrgType,
+              branch: role === 'volunteer' ? branch : '',
+              semester: role === 'volunteer' ? semester : '',
             },
           },
         });
@@ -117,12 +167,6 @@ export default function Auth({
         }
 
         if (data.session) {
-          if (data.user) {
-            await supabase
-              .from('users')
-              .update({ name: cleanName, role, org_or_usn: finalOrgOrUsn, phone: cleanPhone })
-              .eq('id', data.user.id);
-          }
           onAuthSuccess();
         } else {
           setMode('check_email');
@@ -175,7 +219,7 @@ export default function Auth({
     setLoading(true);
     setMessage(null);
     try {
-      const { data, error } = await supabase.auth.signInWithPassword({
+      const { error } = await supabase.auth.signInWithPassword({
         email: cleanEmail,
         password,
       });
@@ -183,26 +227,11 @@ export default function Auth({
         if (/email not confirmed/i.test(error.message)) {
           setMessage({
             type: 'danger',
-            text: 'Email not confirmed yet. Open the email from Supabase, tap "Confirm email address", and try again.',
+            text: 'Email not confirmed yet. Open the confirmation email, tap the link, and try again.',
           });
           return;
         }
         throw error;
-      }
-      if (data.user) {
-        const cleanPhone = normalizeIndianPhone(phone);
-        const finalOrgOrUsn = role === 'volunteer' ? normalizedUsn : orgOrUsn.trim();
-        if (cleanPhone || finalOrgOrUsn) {
-          await supabase
-            .from('users')
-            .update({
-              ...(name.trim() ? { name: name.trim() } : {}),
-              ...(cleanPhone ? { phone: cleanPhone } : {}),
-              ...(finalOrgOrUsn ? { org_or_usn: finalOrgOrUsn } : {}),
-              role,
-            })
-            .eq('id', data.user.id);
-        }
       }
       onAuthSuccess();
     } catch (err) {
@@ -300,7 +329,7 @@ export default function Auth({
               disabled={loading}
               onClick={() => void handleConfirmedSignIn()}
             >
-              {loading ? 'Checking...' : "I've Confirmed — Sign In"}
+              {loading ? 'Checking...' : "I've Confirmed \u2014 Sign In"}
             </button>
 
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
@@ -337,7 +366,7 @@ export default function Auth({
                 <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z" />
                 <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
               </svg>
-              {t(lang, 'auth.google')}
+              {t(lang, 'auth.google')} (with Gmail OTP)
             </button>
 
             <div style={{ textAlign: 'center', fontSize: 12, color: 'var(--ink-tertiary)', marginBottom: 14 }}>
@@ -400,40 +429,142 @@ export default function Auth({
                       <option value="ngo_admin">{t(lang, 'auth.role_admin')}</option>
                     </select>
                   </div>
-                  <div className="gw-field">
-                    <label className="gw-label">
-                      {role === 'volunteer' ? 'USN (Required)' : 'Organization / Department (Required)'}
-                    </label>
-                    <input
-                      className="gw-input"
-                      required
-                      maxLength={role === 'volunteer' ? 12 : 80}
-                      value={orgOrUsn}
-                      onChange={(e) =>
-                        setOrgOrUsn(role === 'volunteer' ? e.target.value.toUpperCase() : e.target.value)
-                      }
-                      placeholder={role === 'volunteer' ? '1RN25CS001 or 1RN25CS001-T' : 'e.g., RNSIT NSS / Green NGO'}
-                    />
-                    {role === 'volunteer' && (
-                      <div
-                        style={{
-                          fontSize: 11.5,
-                          marginTop: 4,
-                          color: !orgOrUsn
-                            ? 'var(--ink-tertiary)'
-                            : isUsnValid
-                              ? '#1b4332'
-                              : '#b91c1c',
-                        }}
-                      >
-                        {!orgOrUsn
-                          ? 'Format: 1RN25CS001 (or 1RN25CS001-T)'
-                          : isUsnValid
-                            ? 'Valid USN format'
-                            : 'Must match 1RN25CS001 or 1RN25CS001-T'}
+
+                  {role === 'ngo_admin' ? (
+                    <div
+                      className="gw-field"
+                      style={{ padding: 10, borderRadius: 10, background: 'rgba(27,67,50,0.05)', display: 'grid', gap: 10 }}
+                    >
+                      {orgs.length > 0 && (
+                        <div className="gw-segmented" style={{ marginBottom: 0 }}>
+                          <button
+                            type="button"
+                            className={`gw-seg-btn ${adminOrgAction === 'create' ? 'active' : ''}`}
+                            onClick={() => setAdminOrgAction('create')}
+                          >
+                            Create New Org
+                          </button>
+                          <button
+                            type="button"
+                            className={`gw-seg-btn ${adminOrgAction === 'join' ? 'active' : ''}`}
+                            onClick={() => setAdminOrgAction('join')}
+                          >
+                            Join Existing
+                          </button>
+                        </div>
+                      )}
+
+                      {adminOrgAction === 'create' || orgs.length === 0 ? (
+                        <>
+                          <div>
+                            <label className="gw-label">New Organization / NSS Name</label>
+                            <input
+                              className="gw-input"
+                              required
+                              placeholder="e.g., RNSIT NSS Unit or Green Bengaluru NGO"
+                              value={newOrgName}
+                              onChange={(e) => setNewOrgName(e.target.value)}
+                            />
+                          </div>
+                          <div>
+                            <label className="gw-label">Organization Type</label>
+                            <select
+                              className="gw-select"
+                              value={newOrgType}
+                              onChange={(e) => setNewOrgType(e.target.value as 'nss' | 'ngo' | 'municipal')}
+                            >
+                              <option value="nss">College NSS / Student Unit</option>
+                              <option value="ngo">NGO / Citizen Organization</option>
+                              <option value="municipal">Municipal / Civic Body</option>
+                            </select>
+                          </div>
+                        </>
+                      ) : (
+                        <div>
+                          <label className="gw-label">Select Organization</label>
+                          <select
+                            className="gw-select"
+                            value={selectedOrgId}
+                            onChange={(e) => setSelectedOrgId(e.target.value)}
+                          >
+                            {orgs.map((o) => (
+                              <option key={o.id} value={o.id}>
+                                {o.name} ({o.org_type.toUpperCase()})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      <div className="gw-field">
+                        <label className="gw-label">Organization / NGO / NSS Unit</label>
+                        {orgs.length === 0 ? (
+                          <div style={{ fontSize: 12, color: '#b45309', padding: '6px 0' }}>
+                            No organizations created yet. Ask your NGO/NSS admin to create the organization first, or register now and pick it in Profile Setup.
+                          </div>
+                        ) : (
+                          <select
+                            className="gw-select"
+                            required
+                            value={selectedOrgId}
+                            onChange={(e) => setSelectedOrgId(e.target.value)}
+                          >
+                            {orgs.map((o) => (
+                              <option key={o.id} value={o.id}>
+                                {o.name} ({o.org_type.toUpperCase()})
+                              </option>
+                            ))}
+                          </select>
+                        )}
                       </div>
-                    )}
-                  </div>
+
+                      <div className="gw-field">
+                        <label className="gw-label">USN (Required)</label>
+                        <input
+                          className="gw-input"
+                          required
+                          maxLength={12}
+                          value={orgOrUsn}
+                          onChange={(e) => setOrgOrUsn(e.target.value.toUpperCase())}
+                          placeholder="1RN25CS001 or 1RN25CS001-T"
+                        />
+                        <div
+                          style={{
+                            fontSize: 11.5,
+                            marginTop: 4,
+                            color: !orgOrUsn ? 'var(--ink-tertiary)' : isUsnValid ? '#1b4332' : '#b91c1c',
+                          }}
+                        >
+                          {!orgOrUsn
+                            ? 'Format: 1RN25CS001 (or 1RN25CS001-T)'
+                            : isUsnValid
+                              ? 'Valid USN format'
+                              : 'Must match 1RN25CS001 or 1RN25CS001-T'}
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                        <div className="gw-field">
+                          <label className="gw-label">Branch / Dept</label>
+                          <select className="gw-select" value={branch} onChange={(e) => setBranch(e.target.value)}>
+                            {BRANCHES.map((b) => (
+                              <option key={b} value={b}>{b}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="gw-field">
+                          <label className="gw-label">Semester</label>
+                          <select className="gw-select" value={semester} onChange={(e) => setSemester(e.target.value)}>
+                            {[1, 2, 3, 4, 5, 6, 7, 8].map((s) => (
+                              <option key={s} value={String(s)}>Sem {s}</option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                    </>
+                  )}
                 </>
               )}
 

@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { API_BASE_URL } from '../lib/supabaseClient';
 import { downloadCsv } from '../lib/csvExport';
+import { materializeFileInRam } from '../lib/fileMemory';
 import { t, useLang } from '../lib/i18n';
 
 interface QueueTreeRow {
@@ -22,62 +24,355 @@ interface DriveRow {
   geofence_radius_m: number;
   target_count: number;
   status: string;
+  site_address: string | null;
+  target_semesters: number[] | null;
+}
+
+interface RosterStudent {
+  id: number;
+  name: string;
+  usn: string;
+  branch: string;
+  semester: number;
+  email: string;
+  phone: string | null;
+}
+
+interface OrgVolunteer {
+  id: string;
+  name: string;
+  email: string;
+  org_or_usn: string | null;
+  semester: number | null;
+  branch: string | null;
+}
+
+interface NotifRow {
+  id: number;
+  recipient_name: string | null;
+  recipient_email: string;
+  recipient_type: string;
+  delivery_status: string;
+  message: string;
+  created_at: string;
+}
+
+function parseCsvLine(line: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      out.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur.trim());
+  return out;
 }
 
 export function AdminDashboard({
   supabase,
+  userId,
+  organizationId = null,
+  orgName = null,
+  orgType = null,
   onOpenCreateDrive,
 }: {
   supabase: SupabaseClient;
+  userId: string;
+  organizationId?: string | null;
+  orgName?: string | null;
+  orgType?: string | null;
   onOpenCreateDrive: () => void;
 }) {
   const lang = useLang();
   const [queue, setQueue] = useState<QueueTreeRow[]>([]);
   const [drives, setDrives] = useState<DriveRow[]>([]);
+  const [roster, setRoster] = useState<RosterStudent[]>([]);
+  const [volunteers, setVolunteers] = useState<OrgVolunteer[]>([]);
+  const [notifs, setNotifs] = useState<NotifRow[]>([]);
+  const [rosterSemFilter, setRosterSemFilter] = useState<string>('all');
   const [verifiedTotal, setVerifiedTotal] = useState(0);
   const [cuttingAlertsCount, setCuttingAlertsCount] = useState(0);
   const [busyId, setBusyId] = useState<string | number | null>(null);
+  const [uploadingCsv, setUploadingCsv] = useState(false);
+  const [sendingNudges, setSendingNudges] = useState(false);
   const [zoomPhoto, setZoomPhoto] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const csvRef = useRef<HTMLInputElement | null>(null);
 
   const load = useCallback(async () => {
-    const [pendingRes, verifiedRes, drivesRes, cutRes] = await Promise.all([
-      supabase
-        .from('trees')
-        .select('id, species, status, photo_url, admin_verified, duplicate_flag, out_of_drive_zone, blur_score, created_at')
-        .eq('admin_verified', false)
-        .order('created_at', { ascending: true })
-        .limit(100),
-      supabase
-        .from('trees')
-        .select('id', { count: 'exact', head: true })
-        .eq('admin_verified', true),
-      supabase
-        .from('plantation_drives')
-        .select('id, title, drive_date, geofence_radius_m, target_count, status')
-        .order('drive_date', { ascending: false })
-        .limit(50),
-      supabase
-        .from('public_cutting_reports')
-        .select('id', { count: 'exact', head: true }),
+    const drivesQuery = supabase
+      .from('plantation_drives')
+      .select('id, title, drive_date, geofence_radius_m, target_count, status, site_address, target_semesters')
+      .order('drive_date', { ascending: false })
+      .limit(50);
+
+    if (organizationId) {
+      drivesQuery.eq('organization_id', organizationId);
+    }
+
+    const [drivesRes, cutRes, rosterRes, volRes, notifRes] = await Promise.all([
+      drivesQuery,
+      supabase.from('public_cutting_reports').select('id', { count: 'exact', head: true }),
+      organizationId
+        ? supabase
+            .from('org_student_roster')
+            .select('id, name, usn, branch, semester, email, phone')
+            .eq('organization_id', organizationId)
+            .order('semester', { ascending: true })
+            .order('usn', { ascending: true })
+            .limit(1000)
+        : Promise.resolve({ data: [] as RosterStudent[] }),
+      organizationId
+        ? supabase
+            .from('users')
+            .select('id, name, email, org_or_usn, semester, branch')
+            .eq('organization_id', organizationId)
+            .eq('role', 'volunteer')
+            .limit(1000)
+        : Promise.resolve({ data: [] as OrgVolunteer[] }),
+      organizationId
+        ? supabase
+            .from('drive_notifications')
+            .select('id, recipient_name, recipient_email, recipient_type, delivery_status, message, created_at')
+            .eq('organization_id', organizationId)
+            .order('created_at', { ascending: false })
+            .limit(20)
+        : Promise.resolve({ data: [] as NotifRow[] }),
     ]);
+
+    const orgDrives = (drivesRes.data || []) as DriveRow[];
+    setDrives(orgDrives);
+    if (typeof cutRes.count === 'number') setCuttingAlertsCount(cutRes.count);
+    if (rosterRes.data) setRoster(rosterRes.data as RosterStudent[]);
+    if (volRes.data) setVolunteers(volRes.data as OrgVolunteer[]);
+    if (notifRes.data) setNotifs(notifRes.data as NotifRow[]);
+
+    const driveIds = orgDrives.map((d) => d.id);
+    if (organizationId && driveIds.length === 0) {
+      setQueue([]);
+      setVerifiedTotal(0);
+      return;
+    }
+
+    const pendingQ = supabase
+      .from('trees')
+      .select('id, species, status, photo_url, admin_verified, duplicate_flag, out_of_drive_zone, blur_score, created_at')
+      .eq('admin_verified', false)
+      .order('created_at', { ascending: true })
+      .limit(100);
+    const verifiedQ = supabase
+      .from('trees')
+      .select('id', { count: 'exact', head: true })
+      .eq('admin_verified', true);
+
+    if (organizationId && driveIds.length > 0) {
+      pendingQ.in('drive_id', driveIds);
+      verifiedQ.in('drive_id', driveIds);
+    }
+
+    const [pendingRes, verifiedRes] = await Promise.all([pendingQ, verifiedQ]);
     if (pendingRes.data) setQueue(pendingRes.data as QueueTreeRow[]);
     if (typeof verifiedRes.count === 'number') setVerifiedTotal(verifiedRes.count);
-    if (drivesRes.data) setDrives(drivesRes.data as DriveRow[]);
-    if (typeof cutRes.count === 'number') setCuttingAlertsCount(cutRes.count);
-  }, [supabase]);
+  }, [supabase, organizationId]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
+  const registeredEmailSet = useMemo(
+    () => new Set(volunteers.map((v) => (v.email || '').trim().toLowerCase())),
+    [volunteers]
+  );
+  const registeredUsnSet = useMemo(
+    () => new Set(volunteers.map((v) => (v.org_or_usn || '').trim().toUpperCase())),
+    [volunteers]
+  );
+
+  const filteredRoster = useMemo(() => {
+    if (rosterSemFilter === 'all') return roster;
+    const semNum = Number(rosterSemFilter);
+    return roster.filter((r) => r.semester === semNum);
+  }, [roster, rosterSemFilter]);
+
+  const unregisteredInFilter = useMemo(
+    () =>
+      filteredRoster.filter(
+        (s) =>
+          !registeredEmailSet.has((s.email || '').trim().toLowerCase()) &&
+          !registeredUsnSet.has((s.usn || '').trim().toUpperCase())
+      ),
+    [filteredRoster, registeredEmailSet, registeredUsnSet]
+  );
+
+  async function handleRosterUpload(e: ChangeEvent<HTMLInputElement>) {
+    const rawFile = e.target.files?.[0];
+    if (!rawFile || !organizationId) return;
+    setUploadingCsv(true);
+    setNotice(null);
+    try {
+      const memFile = await materializeFileInRam(rawFile);
+      const text = await memFile.text();
+      const lines = text
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l.length > 0);
+      if (lines.length < 2) {
+        throw new Error('CSV needs a header row plus at least one student row.');
+      }
+
+      const headers = parseCsvLine(lines[0]).map((h) => h.toLowerCase().replace(/[^a-z0-9]/g, ''));
+      const colIdx = (keys: string[]) => headers.findIndex((h) => keys.includes(h));
+
+      const iName = colIdx(['name', 'studentname', 'fullname']);
+      const iUsn = colIdx(['usn', 'rollno', 'studentusn', 'id']);
+      const iBranch = colIdx(['branch', 'department', 'dept']);
+      const iSem = colIdx(['semester', 'sem']);
+      const iEmail = colIdx(['email', 'mail', 'studentemail']);
+      const iPhone = colIdx(['phone', 'mobile', 'phonenumber']);
+
+      if (iName < 0 || iUsn < 0 || iBranch < 0 || iSem < 0 || iEmail < 0) {
+        throw new Error('CSV must have columns: name, usn, branch, semester, email');
+      }
+
+      const rowsToUpsert: Array<Record<string, unknown>> = [];
+      for (let i = 1; i < lines.length; i++) {
+        const cols = parseCsvLine(lines[i]);
+        const name = (cols[iName] || '').trim();
+        const usn = (cols[iUsn] || '').trim().toUpperCase();
+        const branch = (cols[iBranch] || '').trim().toUpperCase();
+        const semNum = parseInt((cols[iSem] || '').replace(/\D/g, ''), 10);
+        const email = (cols[iEmail] || '').trim().toLowerCase();
+        const phone = iPhone >= 0 ? (cols[iPhone] || '').trim() || null : null;
+
+        if (!name || !usn || !email.includes('@') || !Number.isFinite(semNum) || semNum < 1 || semNum > 8) {
+          continue;
+        }
+        rowsToUpsert.push({
+          organization_id: organizationId,
+          name,
+          usn,
+          branch: branch || 'GEN',
+          semester: semNum,
+          email,
+          phone,
+          uploaded_by: userId,
+        });
+      }
+
+      if (rowsToUpsert.length === 0) {
+        throw new Error('No valid student rows found. Check semester (1-8) and email columns.');
+      }
+
+      const { error } = await supabase
+        .from('org_student_roster')
+        .upsert(rowsToUpsert, { onConflict: 'organization_id,email' });
+      if (error) throw error;
+
+      setNotice(`Uploaded ${rowsToUpsert.length} student record(s) into ${orgName || 'your organization'} roster.`);
+      await load();
+    } catch (err) {
+      setNotice(`Roster upload failed: ${(err as Error).message}`);
+    } finally {
+      setUploadingCsv(false);
+      if (csvRef.current) csvRef.current.value = '';
+    }
+  }
+
+  function handleDownloadSampleCsv() {
+    downloadCsv('nss-student-roster-template.csv', [
+      { name: 'Aarav Rao', usn: '1RN25CI001', branch: 'AIML', semester: 3, email: 'aarav@rnsit.ac.in', phone: '9876543210' },
+      { name: 'Diya Nair', usn: '1RN25CI002', branch: 'AIML', semester: 3, email: 'diya@rnsit.ac.in', phone: '9876543211' },
+      { name: 'Rohan Kumar', usn: '1RN24CS045', branch: 'CSE', semester: 5, email: 'rohan@rnsit.ac.in', phone: '9876543212' },
+    ]);
+  }
+
+  async function handleEmailUnregistered() {
+    if (!organizationId || unregisteredInFilter.length === 0) return;
+    setSendingNudges(true);
+    setNotice(null);
+    try {
+      const latestDrive = drives[0];
+      const targetSems = rosterSemFilter === 'all' ? null : [Number(rosterSemFilter)];
+      const base = API_BASE_URL.replace(/\/+$/, '');
+      const resp = await fetch(`${base}/org/dispatch-drive-notifications`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          drive_id: latestDrive?.id || 0,
+          organization_id: organizationId,
+          org_name: orgName || 'NSS Unit',
+          drive_title: latestDrive?.title || `${orgName || 'NSS'} Plantation Drive`,
+          drive_date: latestDrive?.drive_date || new Date().toISOString().slice(0, 10),
+          site_address: latestDrive?.site_address || 'Check location inside GreenWatch',
+          target_semesters: targetSems,
+          recipients: unregisteredInFilter.map((s) => ({
+            email: s.email,
+            name: s.name,
+            usn: s.usn,
+            semester: s.semester,
+            branch: s.branch,
+            recipient_type: 'unregistered_student',
+          })),
+        }),
+      });
+
+      const json = (await resp.json().catch(() => ({}))) as {
+        smtp_configured?: boolean;
+        emails_sent?: number;
+        emails_queued?: number;
+        results?: Array<{ email: string; delivery_status: string }>;
+      };
+
+      const statusMap = new Map<string, string>();
+      for (const r of json.results || []) statusMap.set(r.email.toLowerCase(), r.delivery_status);
+
+      if (latestDrive?.id) {
+        const logs = unregisteredInFilter.map((s) => ({
+          drive_id: latestDrive.id,
+          organization_id: organizationId,
+          recipient_user_id: null,
+          recipient_email: s.email,
+          recipient_name: s.name,
+          recipient_type: 'unregistered_student',
+          channel: 'email',
+          delivery_status: statusMap.get(s.email.toLowerCase()) || 'queued',
+          message: `Registration reminder sent for ${latestDrive.title} (Sem ${s.semester}).`,
+        }));
+        await supabase.from('drive_notifications').insert(logs);
+      }
+
+      if (json.smtp_configured) {
+        setNotice(`Sent ${json.emails_sent || 0} email reminder(s) to unregistered students.`);
+      } else {
+        setNotice(
+          `Targeted ${unregisteredInFilter.length} unregistered student(s) and logged them. Add SMTP_USER & SMTP_APP_PASSWORD on Render to deliver live Gmail emails.`
+        );
+      }
+      await load();
+    } catch (err) {
+      setNotice(`Reminder dispatch failed: ${(err as Error).message}`);
+    } finally {
+      setSendingNudges(false);
+    }
+  }
+
   async function handleApprove(row: QueueTreeRow) {
     setBusyId(row.id);
     setNotice(null);
-    const { error } = await supabase
-      .from('trees')
-      .update({ admin_verified: true })
-      .eq('id', row.id);
+    const { error } = await supabase.from('trees').update({ admin_verified: true }).eq('id', row.id);
     if (error) {
       setNotice(error.message);
     } else {
@@ -92,12 +387,11 @@ export function AdminDashboard({
     setNotice(null);
     const { error } = await supabase.from('trees').delete().eq('id', row.id);
     if (error) {
-      setNotice(`Delete failed (check admin DELETE policy): ${error.message}`);
+      setNotice(`Delete failed: ${error.message}`);
       setBusyId(null);
       return;
     }
     setQueue((prev) => prev.filter((item) => item.id !== row.id));
-    setVerifiedTotal((c) => c + 1);
     setBusyId(null);
   }
 
@@ -115,8 +409,8 @@ export function AdminDashboard({
     const flags: string[] = [];
     if (row.duplicate_flag) flags.push('Possible Duplicate');
     if (row.out_of_drive_zone) flags.push('Outside Drive Zone');
-    if (flags.length === 0) flags.push('Low Confidence / Unverified Photo');
-    return flags.join(' · ');
+    if (flags.length === 0) flags.push('Low Confidence / Missing EXIF');
+    return flags.join(' \u00b7 ');
   }
 
   const activeDrivesCount = drives.filter((d) => d.status !== 'completed').length;
@@ -125,13 +419,13 @@ export function AdminDashboard({
     <div style={{ display: 'grid', gap: 16 }}>
       {notice && <div className="gw-alert info" style={{ margin: 0 }}>{notice}</div>}
 
-      {/* Admin-only Stats & Drive Management */}
+      {/* Org-Scoped Stats & Drive Management */}
       <div className="gw-card" style={{ margin: 0 }}>
         <div className="gw-card-head" style={{ marginBottom: 12 }}>
           <div>
-            <h3 className="gw-card-title">{t(lang, 'admin.drives_control')}</h3>
+            <h3 className="gw-card-title">{orgName || t(lang, 'admin.drives_control')}</h3>
             <p className="gw-card-sub" style={{ marginTop: 2 }}>
-              {t(lang, 'admin.drives_sub')}
+              Isolated organization workspace ({(orgType || 'ngo').toUpperCase()}) {'\u00b7'} {volunteers.length} registered volunteer(s)
             </p>
           </div>
           <button type="button" className="gw-btn primary sm" onClick={onOpenCreateDrive}>
@@ -156,7 +450,7 @@ export function AdminDashboard({
 
         {drives.length === 0 ? (
           <p className="gw-card-sub" style={{ margin: 0 }}>
-            No plantation drives yet. Click &ldquo;{t(lang, 'admin.create_drive_btn')}&rdquo; to launch your first drive.
+            No plantation drives yet for {orgName || 'your org'}. Click “{t(lang, 'admin.create_drive_btn')}” to launch one.
           </p>
         ) : (
           <div style={{ display: 'grid', gap: 8 }}>
@@ -177,8 +471,14 @@ export function AdminDashboard({
                 <div>
                   <strong>{d.title}</strong>
                   <div style={{ fontSize: 11.5, color: 'var(--ink-tertiary)' }}>
-                    {d.drive_date} · Target {d.target_count} · {d.geofence_radius_m} m geofence
+                    {d.drive_date} {'\u00b7'} Target {d.target_count} {'\u00b7'} {d.geofence_radius_m} m
+                    {d.target_semesters && d.target_semesters.length > 0
+                      ? ` \u00b7 Sem ${d.target_semesters.join(', ')}`
+                      : ' \u00b7 All Members'}
                   </div>
+                  {d.site_address && (
+                    <div style={{ fontSize: 11.5, color: '#1b4332', marginTop: 2 }}>{d.site_address}</div>
+                  )}
                 </div>
                 <span className={`gw-badge ${d.status === 'ongoing' ? 'ok' : 'neutral'}`}>{d.status}</span>
               </div>
@@ -187,13 +487,127 @@ export function AdminDashboard({
         )}
       </div>
 
-      {/* Photo Review Queue (Only flagged/unverified items; Approve or Revoke) */}
+      {/* Student / Member Database CSV Upload & Unregistered Cohort Email Nudges */}
+      <div className="gw-card" style={{ margin: 0 }}>
+        <div className="gw-card-head" style={{ marginBottom: 10 }}>
+          <div>
+            <h3 className="gw-card-title">Student / Member Roster & Cohort Outreach</h3>
+            <p className="gw-card-sub" style={{ marginTop: 2 }}>
+              Upload CSV (name, usn, branch, semester, email) to track who hasn't registered and email only targeted semesters.
+            </p>
+          </div>
+          <span className="gw-badge neutral">{roster.length} in roster</span>
+        </div>
+
+        <input
+          ref={csvRef}
+          type="file"
+          accept=".csv,text/csv"
+          style={{ display: 'none' }}
+          onChange={handleRosterUpload}
+        />
+
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+          <button
+            type="button"
+            className="gw-btn primary sm"
+            disabled={uploadingCsv || !organizationId}
+            onClick={() => csvRef.current?.click()}
+          >
+            {uploadingCsv ? 'Uploading CSV...' : 'Upload Student CSV'}
+          </button>
+          <button type="button" className="gw-btn sm secondary" onClick={handleDownloadSampleCsv}>
+            Download Sample CSV
+          </button>
+        </div>
+
+        {roster.length > 0 && (
+          <div style={{ display: 'grid', gap: 10 }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 12, fontWeight: 600 }}>Filter Semester:</span>
+                <select
+                  className="gw-select"
+                  style={{ width: 'auto', padding: '4px 10px', fontSize: 12.5 }}
+                  value={rosterSemFilter}
+                  onChange={(e) => setRosterSemFilter(e.target.value)}
+                >
+                  <option value="all">All Semesters ({roster.length})</option>
+                  {[1, 2, 3, 4, 5, 6, 7, 8].map((s) => {
+                    const cnt = roster.filter((r) => r.semester === s).length;
+                    return cnt > 0 ? (
+                      <option key={s} value={String(s)}>
+                        Sem {s} ({cnt})
+                      </option>
+                    ) : null;
+                  })}
+                </select>
+              </div>
+
+              <button
+                type="button"
+                className="gw-btn sm primary"
+                disabled={sendingNudges || unregisteredInFilter.length === 0}
+                onClick={() => void handleEmailUnregistered()}
+              >
+                {sendingNudges
+                  ? 'Sending Emails...'
+                  : `Email Unregistered (${unregisteredInFilter.length})`}
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', gap: 10, fontSize: 12.5, flexWrap: 'wrap' }}>
+              <span className="gw-badge ok">
+                Registered: {filteredRoster.length - unregisteredInFilter.length}
+              </span>
+              <span className="gw-badge warn">
+                Not Registered Yet: {unregisteredInFilter.length}
+              </span>
+            </div>
+
+            <div style={{ maxHeight: 220, overflowY: 'auto', display: 'grid', gap: 6 }}>
+              {filteredRoster.slice(0, 40).map((st) => {
+                const isReg =
+                  registeredEmailSet.has(st.email.toLowerCase()) ||
+                  registeredUsnSet.has(st.usn.toUpperCase());
+                return (
+                  <div
+                    key={st.id}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 8,
+                      padding: '6px 10px',
+                      borderRadius: 8,
+                      background: 'rgba(0,0,0,0.03)',
+                      fontSize: 12.5,
+                    }}
+                  >
+                    <div>
+                      <strong>{st.name}</strong> ({st.usn})
+                      <div style={{ fontSize: 11, color: 'var(--ink-tertiary)' }}>
+                        {st.branch} {'\u00b7'} Sem {st.semester} {'\u00b7'} {st.email}
+                      </div>
+                    </div>
+                    <span className={`gw-badge ${isReg ? 'ok' : 'warn'}`}>
+                      {isReg ? 'Registered' : 'Not Registered'}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Photo Review Queue */}
       <div className="gw-card" style={{ margin: 0 }}>
         <div className="gw-card-head" style={{ marginBottom: 12 }}>
           <div>
             <h3 className="gw-card-title">{t(lang, 'admin.review_queue')}</h3>
             <p className="gw-card-sub" style={{ marginTop: 2 }}>
-              {queue.length} {t(lang, 'admin.in_queue')} · {verifiedTotal} verified
+              {queue.length} {t(lang, 'admin.in_queue')} {'\u00b7'} {verifiedTotal} verified
             </p>
           </div>
           <span className={`gw-badge ${queue.length > 0 ? 'warn' : 'ok'}`}>
@@ -251,7 +665,7 @@ export function AdminDashboard({
                     </div>
                     <div style={{ fontSize: 12, color: 'var(--ink-tertiary)', marginTop: 2 }}>
                       {reviewReason(row)}
-                      {row.blur_score !== null ? ` · Sharpness ${row.blur_score}` : ''}
+                      {row.blur_score !== null ? ` \u00b7 Sharpness ${row.blur_score}` : ''}
                     </div>
                   </div>
 
@@ -280,6 +694,38 @@ export function AdminDashboard({
           </div>
         )}
       </div>
+
+      {/* Recent Dispatched Notifications Log */}
+      {notifs.length > 0 && (
+        <div className="gw-card" style={{ margin: 0 }}>
+          <h3 className="gw-card-title" style={{ marginBottom: 8 }}>Recent Cohort Notifications</h3>
+          <div style={{ display: 'grid', gap: 6, maxHeight: 180, overflowY: 'auto' }}>
+            {notifs.map((n) => (
+              <div
+                key={n.id}
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 8,
+                  padding: '6px 10px',
+                  borderRadius: 8,
+                  background: 'rgba(0,0,0,0.03)',
+                  fontSize: 12,
+                }}
+              >
+                <div>
+                  <strong>{n.recipient_name || n.recipient_email}</strong> ({n.recipient_type === 'unregistered_student' ? 'Unregistered' : 'Volunteer'})
+                  <div style={{ fontSize: 11, color: 'var(--ink-tertiary)' }}>{n.recipient_email}</div>
+                </div>
+                <span className={`gw-badge ${n.delivery_status === 'sent' ? 'ok' : 'neutral'}`}>
+                  {n.delivery_status}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Exports */}
       <div className="gw-card" style={{ margin: 0 }}>

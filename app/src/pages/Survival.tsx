@@ -1,5 +1,6 @@
 import { type ChangeEvent, type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { compressPhoto } from '../lib/imageCompress';
+import { materializeFileInRam } from '../lib/fileMemory';
 import { supabase } from '../lib/supabaseClient';
 import {
   type TreeRecord,
@@ -62,11 +63,12 @@ export default function Survival({ userId, onQueueChange }: SurvivalProps) {
   }, [trees, search]);
 
   async function handlePhotoChange(e: ChangeEvent<HTMLInputElement>) {
-    const picked = e.target.files?.[0];
-    if (!picked) {
+    const rawPicked = e.target.files?.[0];
+    if (!rawPicked) {
       setFile(null);
       return;
     }
+    const picked = await materializeFileInRam(rawPicked);
     const { file: optimized } = await compressPhoto(picked);
     setFile(optimized);
   }

@@ -1,6 +1,7 @@
 import { type ChangeEvent, useEffect, useRef, useState } from 'react';
 import { API_BASE_URL } from '../lib/supabaseClient';
 import { t, useLang } from '../lib/i18n';
+import { materializeFileInRam } from '../lib/fileMemory';
 
 interface AnalyzeResponse {
   green_cover_pct: number;
@@ -129,8 +130,9 @@ export default function DroneAudit() {
   }
 
   async function handleSinglePick(e: ChangeEvent<HTMLInputElement>) {
-    const picked = e.target.files?.[0];
-    if (!picked) return;
+    const rawPicked = e.target.files?.[0];
+    if (!rawPicked) return;
+    const picked = await materializeFileInRam(rawPicked);
     setSingleFile(picked);
     if (singlePreview) URL.revokeObjectURL(singlePreview);
     setSinglePreview(URL.createObjectURL(picked));
@@ -227,7 +229,7 @@ export default function DroneAudit() {
               step="0.01"
               value={exgThreshold}
               onChange={(e) => setExgThreshold(Number(e.target.value))}
-              className="gw-range"
+              className="gw-range" title="Lower for shaded/cloudy flights, higher for harsh midday sunlight"
             />
           </div>
 
@@ -273,14 +275,14 @@ export default function DroneAudit() {
                 ref={beforeInputRef}
                 type="file"
                 accept="image/*"
-                onChange={(e) => setBeforeFile(e.target.files?.[0] || null)}
+                onChange={async (e) => { const raw = e.target.files?.[0]; setBeforeFile(raw ? await materializeFileInRam(raw) : null); }}
                 style={{ display: 'none' }}
               />
               <input
                 ref={afterInputRef}
                 type="file"
                 accept="image/*"
-                onChange={(e) => setAfterFile(e.target.files?.[0] || null)}
+                onChange={async (e) => { const raw = e.target.files?.[0]; setAfterFile(raw ? await materializeFileInRam(raw) : null); }}
                 style={{ display: 'none' }}
               />
               <button type="button" className="gw-btn sm secondary" onClick={() => beforeInputRef.current?.click()}>
