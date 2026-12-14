@@ -34,6 +34,6 @@ def health():
         },
         "email_dispatch": bool(
             (os.getenv("SMTP_USER") and (os.getenv("SMTP_APP_PASSWORD") or os.getenv("SMTP_PASSWORD")))
-            or os.getenv("RESEND_API_KEY")
+            or os.getenv("GMAIL_RELAY_URL") or os.getenv("BREVO_API_KEY") or os.getenv("RESEND_API_KEY")
         ),
     }

@@ -19,6 +19,18 @@ OTP_TTL_SECONDS = 600
 _OTP_STORE: Dict[str, Dict[str, Any]] = {}
 
 
+def _relay_config() -> tuple[str, str]:
+    url = os.getenv("GMAIL_RELAY_URL", "").strip()
+    secret = os.getenv("GMAIL_RELAY_SECRET", "gw-relay-2026").strip()
+    return url, secret
+
+
+def _brevo_config() -> tuple[str, str]:
+    key = os.getenv("BREVO_API_KEY", "").strip()
+    sender = os.getenv("BREVO_SENDER_EMAIL", os.getenv("SMTP_USER", "")).strip()
+    return key, sender
+
+
 def _smtp_config() -> tuple[str, int, str, str, str]:
     host = os.getenv("SMTP_HOST", "smtp.gmail.com").strip()
     port = int(os.getenv("SMTP_PORT", "465").strip() or "465")
@@ -33,11 +45,57 @@ def _resend_key() -> str:
 
 
 def _email_configured() -> bool:
+    relay_url, _ = _relay_config()
+    brevo_key, brevo_sender = _brevo_config()
     _, _, user, pw, _ = _smtp_config()
-    return bool((user and pw) or _resend_key())
+    return bool(relay_url or (brevo_key and brevo_sender) or _resend_key() or (user and pw))
 
 
 def _send_email(to_email: str, subject: str, body_text: str) -> tuple[bool, str]:
+    # 1. Google Apps Script Gmail HTTPS Relay (Port 443 — never blocked on Render Free Tier)
+    relay_url, relay_secret = _relay_config()
+    if relay_url:
+        try:
+            r = requests.post(
+                relay_url,
+                json={"secret": relay_secret, "to": to_email, "subject": subject, "body": body_text},
+                allow_redirects=True,
+                timeout=15,
+            )
+            if r.status_code == 200:
+                try:
+                    data = r.json()
+                    if data.get("ok"):
+                        return True, "sent_gmail_relay"
+                    return False, f"relay_rejected: {data.get('error', r.text[:120])}"
+                except Exception:
+                    return True, "sent_gmail_relay"
+            return False, f"relay_http_{r.status_code}: {r.text[:120]}"
+        except Exception as exc:
+            return False, f"relay_error: {exc}"
+
+    # 2. Brevo HTTP API (Port 443)
+    brevo_key, brevo_sender = _brevo_config()
+    if brevo_key and brevo_sender:
+        try:
+            r = requests.post(
+                "https://api.brevo.com/v3/smtp/email",
+                headers={"api-key": brevo_key, "Content-Type": "application/json"},
+                json={
+                    "sender": {"name": "GreenWatch", "email": brevo_sender},
+                    "to": [{"email": to_email}],
+                    "subject": subject,
+                    "textContent": body_text,
+                },
+                timeout=12,
+            )
+            if r.status_code in (200, 201, 202):
+                return True, "sent_brevo"
+            return False, f"brevo_{r.status_code}: {r.text[:120]}"
+        except Exception as exc:
+            return False, f"brevo_error: {exc}"
+
+    # 3. Resend HTTP API (Port 443)
     resend_api_key = _resend_key()
     if resend_api_key:
         try:
@@ -54,9 +112,10 @@ def _send_email(to_email: str, subject: str, body_text: str) -> tuple[bool, str]
         except Exception as exc:
             return False, f"resend_error: {exc}"
 
+    # 4. Direct SMTP fallback (for local/paid servers)
     host, port, user, password, sender = _smtp_config()
     if not user or not password:
-        return False, "smtp_not_configured"
+        return False, "email_not_configured"
 
     try:
         msg = EmailMessage()
@@ -187,7 +246,7 @@ def dispatch_drive_notifications(body: DispatchDriveReq):
         else:
             queued_count += 1
             status = "queued"
-            detail = "smtp_not_configured"
+            detail = "email_not_configured"
 
         statuses.append({
             "email": clean_email,
@@ -244,7 +303,7 @@ def send_gmail_otp(body: SendOtpReq):
     )
     ok, detail = _send_email(clean_email, subject, text)
     if not ok:
-        return {"ok": False, "mode": "supabase_fallback", "message": f"SMTP error ({detail}); using fallback."}
+        return {"ok": False, "mode": "supabase_fallback", "message": f"Email error ({detail}); using fallback."}
     return {"ok": True, "mode": "smtp_sent", "message": f"6-digit OTP sent to {clean_email}."}
 
 
