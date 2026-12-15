@@ -211,6 +211,15 @@ def dispatch_drive_notifications(body: DispatchDriveReq):
         if not clean_email or "@" not in clean_email:
             continue
 
+        if rec.recipient_type != "unregistered_student":
+            statuses.append({
+                "email": clean_email,
+                "recipient_type": rec.recipient_type,
+                "delivery_status": "app_notification",
+                "detail": "handled_by_android_app_notification",
+            })
+            continue
+
         if rec.recipient_type == "unregistered_student":
             subject = f"[{body.org_name}] Action Required: Register on GreenWatch for {body.drive_title}"
             body_text = (
