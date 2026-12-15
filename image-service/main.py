@@ -37,3 +37,37 @@ def health():
             or os.getenv("GMAIL_RELAY_URL") or os.getenv("BREVO_API_KEY") or os.getenv("RESEND_API_KEY")
         ),
     }
+
+# --- Production Security Hardening (OWASP headers + disable public Swagger/OpenAPI) ---
+class _SecurityHeadersMiddleware:
+    def __init__(self, asgi_app):
+        self.asgi_app = asgi_app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.asgi_app(scope, receive, send)
+            return
+
+        async def send_with_headers(message):
+            if message.get("type") == "http.response.start":
+                headers = list(message.get("headers", []))
+                headers.extend([
+                    (b"x-content-type-options", b"nosniff"),
+                    (b"x-frame-options", b"DENY"),
+                    (b"referrer-policy", b"no-referrer"),
+                    (b"strict-transport-security", b"max-age=31536000; includeSubDomains"),
+                ])
+                message["headers"] = headers
+            await send(message)
+
+        await self.asgi_app(scope, receive, send_with_headers)
+
+
+app.add_middleware(_SecurityHeadersMiddleware)
+app.docs_url = None
+app.redoc_url = None
+app.openapi_url = None
+app.router.routes = [
+    r for r in app.router.routes
+    if getattr(r, "path", None) not in {"/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"}
+]
