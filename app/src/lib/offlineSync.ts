@@ -1,5 +1,6 @@
 import { openDB } from 'idb';
 import { API_BASE_URL, supabase } from './supabaseClient';
+import { stripExifToJpeg } from './imageCompress';
 
 export interface DriveRecord {
   id: number;
@@ -262,7 +263,9 @@ async function verifyPhotoWithApi(
   }
 
   const baseUrl = API_BASE_URL.replace(/\/+$/, '');
-  const res = await fetch(`${baseUrl}/verify-photo`, { method: 'POST', body: form });
+  const token = (await supabase.auth.getSession()).data.session?.access_token;
+  const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+  const res = await fetch(`${baseUrl}/verify-photo`, { method: 'POST', headers, body: form });
   if (!res.ok) {
     const detail = await res.text().catch(() => '');
     throw new Error(`Photo verification API error (${res.status})${detail ? `: ${detail.slice(0, 140)}` : ''}`);
@@ -274,13 +277,13 @@ async function uploadPhotoToStorage(
   folder: 'trees' | 'survival',
   clientId: string,
   blob: Blob,
-  fileName: string
+  _fileName: string
 ): Promise<string> {
-  const ext = (fileName.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
-  const path = `${folder}/${clientId}.${ext}`;
-  const { error } = await supabase.storage.from('sapling-photos').upload(path, blob, {
+  const cleanBlob = await stripExifToJpeg(blob);
+  const path = `${folder}/${clientId}.jpg`;
+  const { error } = await supabase.storage.from('sapling-photos').upload(path, cleanBlob, {
     upsert: true,
-    contentType: blob.type || 'image/jpeg',
+    contentType: 'image/jpeg',
   });
   if (error) throw new Error(`Storage upload failed: ${error.message}`);
   const { data } = supabase.storage.from('sapling-photos').getPublicUrl(path);

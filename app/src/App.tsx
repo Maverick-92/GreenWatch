@@ -5,6 +5,7 @@ import CreateDrive from './pages/CreateDrive';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { VolunteerBadgesAndLeaderboard } from './components/VolunteerBadgesAndLeaderboard';
 import { GoogleOtpGate } from './components/GoogleOtpGate';
+import { startDriveNotificationWatcher } from './lib/appNotifications';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './lib/supabaseClient';
@@ -234,7 +235,7 @@ export default function App() {
 
     const uid = session.user.id;
     const isGoogle = session.user.app_metadata?.provider === 'google';
-    const alreadyOk = sessionStorage.getItem(`gw_google_otp_verified_${uid}`) === '1';
+    const alreadyOk = localStorage.getItem(`gw_google_otp_verified_${uid}`) === '1';
     setGoogleOtpPassed(!isGoogle || alreadyOk);
 
     supabase
@@ -306,6 +307,15 @@ export default function App() {
     await supabase.from('drive_notifications').update({ is_read: true }).eq('id', id);
   }
 
+
+  useEffect(() => {
+    const p = profile as { organization_id?: string | null; semester?: number | null } | null;
+    if (!session?.user || !p?.organization_id) return;
+    return startDriveNotificationWatcher({
+      organizationId: p.organization_id,
+      userSemester: p.semester ?? null,
+    });
+  }, [session?.user?.id, profile?.organization_id]);
   if (authModal && !session) {
     return (
       <Auth
@@ -322,8 +332,7 @@ export default function App() {
     );
   }
 
-  // Google Sign-In -> 6-digit Gmail OTP verification gate
-  if (session?.user && session.user.app_metadata?.provider === 'google' && !googleOtpPassed) {
+  if (session?.user && session.user.app_metadata?.provider === 'google' && profileLoaded && (!profile || !profile.org_or_usn || !profile.organization_id) && !googleOtpPassed) {
     return (
       <GoogleOtpGate
         userId={session.user.id}

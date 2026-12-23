@@ -394,7 +394,7 @@ export function SuperAdminOverlay({ open, onClose, supabase }: SuperAdminOverlay
                 </p>
                 {ndviSites.length === 0 ? (
                   <p style={{ color: '#9ca3af', fontSize: 13 }}>
-                    No drive records returned by <code>/ops/ndvi-crosscheck</code> yet. Verify <code>SUPABASE_URL</code> and <code>SUPABASE_SERVICE_ROLE_KEY</code> in Render.
+                    No drive records returned by the NDVI crosscheck service yet. Please check backend service configuration.
                   </p>
                 ) : (
                   <div style={{ overflowX: 'auto' }}>

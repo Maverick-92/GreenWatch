@@ -1,5 +1,5 @@
 import { type ChangeEvent, useEffect, useRef, useState } from 'react';
-import { API_BASE_URL } from '../lib/supabaseClient';
+import { API_BASE_URL, supabase } from '../lib/supabaseClient';
 import { t, useLang } from '../lib/i18n';
 import { materializeFileInRam } from '../lib/fileMemory';
 
@@ -118,7 +118,9 @@ export default function DroneAudit() {
       form.append('exg_threshold', String(threshold));
       form.append('min_canopy_px', '120');
 
-      const res = await fetch(`${API_BASE_URL}/drone/analyze`, { method: 'POST', body: form });
+      const token = (await supabase.auth.getSession()).data.session?.access_token;
+      const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+      const res = await fetch(`${API_BASE_URL}/drone/analyze`, { method: 'POST', headers, body: form });
       if (!res.ok) throw new Error(`Drone API returned ${res.status}`);
       const data = (await res.json()) as AnalyzeResponse;
       setAnalysis(data);
@@ -156,7 +158,9 @@ export default function DroneAudit() {
       form.append('after_file', aFile);
       form.append('exg_threshold', String(exgThreshold));
 
-      const res = await fetch(`${API_BASE_URL}/drone/compare`, { method: 'POST', body: form });
+      const token = (await supabase.auth.getSession()).data.session?.access_token;
+      const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+      const res = await fetch(`${API_BASE_URL}/drone/compare`, { method: 'POST', headers, body: form });
       if (!res.ok) throw new Error(`Compare API returned ${res.status}`);
       const data = (await res.json()) as CompareResponse;
       setCompareRes(data);

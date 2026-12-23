@@ -10,11 +10,17 @@ from org_engine import router as org_router
 
 app = FastAPI(title="GreenWatch Verification, Drone CV & Satellite API")
 
+ALLOWED_ORIGINS = [
+    o.strip() for o in os.getenv(
+        "CORS_ALLOWED_ORIGINS",
+        "https://localhost,capacitor://localhost,http://localhost:5173"
+    ).split(",") if o.strip()
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=ALLOWED_ORIGINS,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Ops-Token"],
 )
 
 app.include_router(cv_router)

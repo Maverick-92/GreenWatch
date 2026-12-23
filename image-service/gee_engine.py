@@ -4,8 +4,10 @@ import time
 from typing import Literal, Optional
 
 from cachetools import TTLCache
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
+
+from auth_deps import require_supabase_user
 
 try:
     import ee
@@ -98,6 +100,7 @@ def get_greenery_tiles(
     days: int = Query(default=90, ge=7, le=365, description="Lookback window in days"),
     max_cloud: int = Query(default=20, ge=5, le=100, description="Max scene cloud %"),
     refresh: bool = Query(default=False, description="Bypass cache and mint a fresh tile URL"),
+    user: dict = Depends(require_supabase_user),
 ) -> GreeneryTileResponse:
     """Cached Sentinel-2 NDVI > 0.4 greenery tile URL for Bengaluru."""
     key = (days, max_cloud)

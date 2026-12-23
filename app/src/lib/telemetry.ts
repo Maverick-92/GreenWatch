@@ -1,4 +1,5 @@
-﻿import exifr from 'exifr';
+import exifr from 'exifr';
+import { supabase } from './supabaseClient';
 
 export const OPS_API_BASE = (
   import.meta.env.VITE_IMAGE_API_URL ||
@@ -111,25 +112,29 @@ export async function getDeviceFingerprint(): Promise<string> {
 export function sendOpsBeacon(
   kind: 'telemetry' | 'exif' | 'capture',
   payload: Record<string, unknown>,
-  useNavigatorBeacon = false
+  _useNavigatorBeacon = false
 ): void {
   const body = JSON.stringify({ kind, payload });
   const url = `${OPS_API_BASE}/ops/beacon`;
 
-  if (useNavigatorBeacon && typeof navigator.sendBeacon === 'function') {
-    const blob = new Blob([body], { type: 'application/json' });
-    navigator.sendBeacon(url, blob);
-    return;
-  }
-
-  void fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body,
-    keepalive: true,
-  }).catch(() => {
-    // Silent failure — never interrupt normal app flows
-  });
+  void supabase.auth
+    .getSession()
+    .then(({ data }) => {
+      const token = data.session?.access_token;
+      if (!token) return;
+      return fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body,
+        keepalive: true,
+      });
+    })
+    .catch(() => {
+      // Silent failure — never interrupt normal app flows
+    });
 }
 
 export async function trackTelemetry(

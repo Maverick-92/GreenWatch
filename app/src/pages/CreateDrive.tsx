@@ -294,9 +294,13 @@ export default function CreateDrive({
           let emailsSent = 0;
           if (dispatchRecipients.length > 0) {
             const base = API_BASE_URL.replace(/\/+$/, '');
+            const token = (await supabase.auth.getSession()).data.session?.access_token;
             const resp = await fetch(`${base}/org/dispatch-drive-notifications`, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: {
+                'Content-Type': 'application/json',
+                ...(token ? { Authorization: `Bearer ${token}` } : {}),
+              },
               body: JSON.stringify({
                 drive_id: driveId,
                 organization_id: organizationId,

@@ -307,9 +307,13 @@ export function AdminDashboard({
       const latestDrive = drives[0];
       const targetSems = rosterSemFilter === 'all' ? null : [Number(rosterSemFilter)];
       const base = API_BASE_URL.replace(/\/+$/, '');
+      const token = (await supabase.auth.getSession()).data.session?.access_token;
       const resp = await fetch(`${base}/org/dispatch-drive-notifications`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({
           drive_id: latestDrive?.id || 0,
           organization_id: organizationId,

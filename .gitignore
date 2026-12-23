@@ -1,4 +1,4 @@
-﻿node_modules/
+node_modules/
 dist/
 .env
 .venv/
@@ -8,3 +8,10 @@ app/android/app/build/
 app/android/.gradle/
 
 Greenwatch_docs/
+*.keystore
+*.jks
+
+code_only.txt
+repo_snapshot.txt
+*.keystore
+.env

@@ -1,0 +1,2 @@
+seq,timestamp,date,day_of_week,hour,time_slot,route_a_min,route_a_delay_min,route_a_noflow_min,route_a_km,route_b_min,route_b_delay_min,route_b_noflow_min,route_b_km,time_saved_by_b_min,faster_route,status
+1,2026-12-17 23:25:37,2026-12-17,Thursday,23,Night_OffPeak,37.9,0.0,34.25,14.88,27.1,0.0,24.48,9.74,10.8,Route_B_Uttarahalli,Success

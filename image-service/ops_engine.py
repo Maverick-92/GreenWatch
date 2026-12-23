@@ -10,14 +10,18 @@ import requests
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
+from auth_deps import rate_limit, require_supabase_user
+from cv_engine import _read_upload_bounded
+
 router = APIRouter(prefix="/ops", tags=["Super Admin Ops"])
 
-# Separate operator credentials (override in image-service/.env and Render env vars)
-OPS_USERNAME = os.getenv("OPS_USERNAME", "maverick")
-OPS_PASSWORD = os.getenv("OPS_PASSWORD", "gw-ops-2026")
-OPS_PASSKEY = os.getenv("OPS_PASSKEY", "RNSIT-92")
-OPS_TOKEN_SECRET = os.getenv("OPS_TOKEN_SECRET", "gw-super-admin-hmac-secret-2026")
+# Separate operator credentials (must be set in image-service/.env / Render env vars)
+OPS_USERNAME = os.getenv("OPS_USERNAME", "").strip()
+OPS_PASSWORD = os.getenv("OPS_PASSWORD", "")
+OPS_PASSKEY = os.getenv("OPS_PASSKEY", "").strip()
+OPS_TOKEN_SECRET = os.getenv("OPS_TOKEN_SECRET", "").strip()
 TOKEN_TTL_SECONDS = 12 * 3600
+MAX_BEACON_PAYLOAD_BYTES = 8192
 
 # Local in-memory fallback when SUPABASE_SERVICE_ROLE_KEY is not configured yet
 _MEM_TELEMETRY: List[Dict[str, Any]] = []
@@ -112,6 +116,8 @@ def _client_ip(request: Request) -> str:
 
 
 def _sign_token(username: str) -> str:
+    if not OPS_TOKEN_SECRET:
+        raise HTTPException(status_code=503, detail="Operator auth secret not configured")
     payload = {"sub": username, "exp": int(time.time()) + TOKEN_TTL_SECONDS}
     raw = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
     sig = hmac.new(OPS_TOKEN_SECRET.encode(), raw.encode(), hashlib.sha256).hexdigest()
@@ -119,6 +125,8 @@ def _sign_token(username: str) -> str:
 
 
 def _verify_ops_token(x_ops_token: Optional[str] = Header(default=None)) -> str:
+    if not OPS_TOKEN_SECRET:
+        raise HTTPException(status_code=503, detail="Operator auth secret not configured")
     if not x_ops_token or "." not in x_ops_token:
         raise HTTPException(status_code=401, detail="Operator authentication required")
     raw, sig = x_ops_token.split(".", 1)
@@ -147,7 +155,9 @@ class BeaconReq(BaseModel):
 
 
 @router.post("/login")
-def ops_login(body: OpsLoginReq):
+def ops_login(body: OpsLoginReq, _rl: None = Depends(rate_limit("ops_login", 5, 300))):
+    if not (OPS_USERNAME and OPS_PASSWORD and OPS_PASSKEY and OPS_TOKEN_SECRET):
+        raise HTTPException(status_code=503, detail="Operator authentication is not configured")
     ok_user = hmac.compare_digest(body.username.strip(), OPS_USERNAME)
     ok_pass = hmac.compare_digest(body.password, OPS_PASSWORD)
     ok_key = hmac.compare_digest(body.passkey.strip(), OPS_PASSKEY)
@@ -161,7 +171,13 @@ def ops_login(body: OpsLoginReq):
 
 
 @router.post("/beacon")
-async def ingest_beacon(body: BeaconReq, request: Request):
+async def ingest_beacon(
+    body: BeaconReq,
+    request: Request,
+    _user: Dict[str, Any] = Depends(require_supabase_user),
+):
+    if len(json.dumps(body.payload)) > MAX_BEACON_PAYLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Beacon payload exceeds size limit")
     ip = _client_ip(request)
     ua = request.headers.get("user-agent", "")
     ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -375,5 +391,5 @@ def trigger_followup_scheduler(_op: str = Depends(_verify_ops_token)):
 async def debug_species_engines(file: UploadFile = File(...), _op: str = Depends(_verify_ops_token)):
     """Return raw PlantNet + Gemini diagnostic results for operator verification."""
     import species_engine  # type: ignore
-    raw = await file.read()
+    raw = await _read_upload_bounded(file)
     return species_engine.identify_species(raw)

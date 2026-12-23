@@ -4,6 +4,7 @@ import { t, useLang } from '../lib/i18n';
 import { reverseGeocode } from '../lib/geocoding';
 import { acquireDeviceGps } from '../lib/location';
 import { materializeFileInRam } from '../lib/fileMemory';
+import { stripExifToJpeg } from '../lib/imageCompress';
 
 interface GpsFix {
   lat: number;
@@ -64,10 +65,11 @@ export function CuttingAlert({ supabase }: { supabase: SupabaseClient }) {
     try {
       let photoUrl: string | null = null;
       if (file) {
-        const ext = (file.name || 'photo.jpg').split('.').pop() || 'jpg';
-        const path = `cutting-alerts/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-        const up = await supabase.storage.from('sapling-photos').upload(path, file, {
-          contentType: file.type || 'image/jpeg',
+        const cleanBlob = await stripExifToJpeg(file);
+        const uid = crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        const path = `cutting-alerts/${uid}.jpg`;
+        const up = await supabase.storage.from('sapling-photos').upload(path, cleanBlob, {
+          contentType: 'image/jpeg',
           upsert: false,
         });
         if (!up.error) {

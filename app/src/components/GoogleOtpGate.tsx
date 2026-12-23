@@ -1,5 +1,5 @@
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
-import { API_BASE_URL, supabase } from '../lib/supabaseClient';
+import { API_BASE_URL } from '../lib/supabaseClient';
 
 interface GoogleOtpGateProps {
   userId: string;
@@ -17,44 +17,60 @@ export function GoogleOtpGate({
   onSignOut,
 }: GoogleOtpGateProps) {
   const [code, setCode] = useState('');
-  const [mode, setMode] = useState<'smtp' | 'supabase'>('smtp');
   const [sending, setSending] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [msg, setMsg] = useState<{ type: 'info' | 'ok' | 'danger'; text: string } | null>(null);
 
   const sendOtp = useCallback(async () => {
     setSending(true);
-    setMsg({ type: 'info', text: `Sending 6-digit verification code to ${email}...` });
-    try {
-      const base = API_BASE_URL.replace(/\/+$/, '');
-      const res = await fetch(`${base}/org/send-otp`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, name: displayName }),
-      }).catch(() => null);
+    const base = API_BASE_URL.replace(/\/+$/, '');
+    let lastError = 'Server is waking up. Tap Resend OTP in a few seconds.';
 
-      if (res && res.ok) {
-        const data = (await res.json()) as { ok?: boolean; mode?: string; message?: string };
-        if (data.ok && data.mode === 'smtp_sent') {
-          setMode('smtp');
-          setMsg({ type: 'ok', text: `6-digit OTP sent to ${email}. Check your Gmail inbox (or Spam).` });
-          return;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      setMsg({
+        type: 'info',
+        text:
+          attempt === 1
+            ? `Sending 6-digit registration code to ${email}...`
+            : `Waking server (attempt ${attempt}/3) and sending code to ${email}...`,
+      });
+
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 25000);
+      try {
+        const res = await fetch(`${base}/org/send-otp`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, name: displayName }),
+          signal: controller.signal,
+        });
+        window.clearTimeout(timer);
+
+        if (res.ok) {
+          const data = (await res.json()) as { ok?: boolean; mode?: string; message?: string };
+          if (data.ok && data.mode === 'smtp_sent') {
+            setMsg({ type: 'ok', text: `6-digit code sent to ${email}. Check Inbox or Spam.` });
+            setSending(false);
+            return;
+          }
+          lastError = data.message || 'Email relay rejected the request.';
+        } else {
+          lastError = `Server returned HTTP ${res.status}.`;
         }
+      } catch (err) {
+        window.clearTimeout(timer);
+        lastError = (err as Error).name === 'AbortError'
+          ? 'Server cold-start timed out.'
+          : (err as Error).message || 'Network error.';
       }
 
-      // Fallback to Supabase Email OTP if SMTP is not yet set on Render
-      setMode('supabase');
-      const { error } = await supabase.auth.signInWithOtp({
-        email,
-        options: { shouldCreateUser: false },
-      });
-      if (error) throw error;
-      setMsg({ type: 'ok', text: `Verification code sent to ${email}. Check your Gmail inbox (or Spam).` });
-    } catch (err) {
-      setMsg({ type: 'danger', text: (err as Error).message || 'Could not send OTP right now.' });
-    } finally {
-      setSending(false);
+      if (attempt < 3) {
+        await new Promise((r) => window.setTimeout(r, 2500));
+      }
     }
+
+    setMsg({ type: 'danger', text: `Could not send OTP (${lastError}). Tap Resend OTP.` });
+    setSending(false);
   }, [email, displayName]);
 
   useEffect(() => {
@@ -65,34 +81,25 @@ export function GoogleOtpGate({
     e.preventDefault();
     const clean = code.replace(/\D/g, '');
     if (clean.length !== 6) {
-      setMsg({ type: 'danger', text: 'Enter the exact 6-digit code from your Gmail.' });
+      setMsg({ type: 'danger', text: 'Enter the exact 6-digit code from your email.' });
       return;
     }
 
     setVerifying(true);
     setMsg(null);
     try {
-      if (mode === 'smtp') {
-        const base = API_BASE_URL.replace(/\/+$/, '');
-        const res = await fetch(`${base}/org/verify-otp`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, code: clean }),
-        });
-        if (!res.ok) {
-          const errJson = (await res.json().catch(() => ({}))) as { detail?: string };
-          throw new Error(errJson.detail || 'Invalid 6-digit OTP.');
-        }
-      } else {
-        const { error } = await supabase.auth.verifyOtp({
-          email,
-          token: clean,
-          type: 'email',
-        });
-        if (error) throw error;
+      const base = API_BASE_URL.replace(/\/+$/, '');
+      const res = await fetch(`${base}/org/verify-otp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, code: clean }),
+      });
+      if (!res.ok) {
+        const errJson = (await res.json().catch(() => ({}))) as { detail?: string };
+        throw new Error(errJson.detail || 'Invalid 6-digit OTP.');
       }
 
-      sessionStorage.setItem(`gw_google_otp_verified_${userId}`, '1');
+      localStorage.setItem(`gw_google_otp_verified_${userId}`, '1');
       onVerified();
     } catch (err) {
       setMsg({ type: 'danger', text: (err as Error).message || 'Verification failed.' });
@@ -105,10 +112,10 @@ export function GoogleOtpGate({
     <div className="gw-auth-wrap">
       <div className="gw-auth-card">
         <div style={{ fontFamily: 'var(--display)', fontWeight: 800, fontSize: 18, marginBottom: 4 }}>
-          Gmail OTP Verification
+          Registration Email Verification
         </div>
         <div style={{ fontSize: 13, color: 'var(--ink-secondary)', marginBottom: 16, lineHeight: 1.5 }}>
-          To protect Google Sign-In sessions, enter the 6-digit code sent to <strong>{email}</strong>.
+          First-time registration check: enter the 6-digit code sent to <strong>{email}</strong>.
         </div>
 
         <form onSubmit={handleVerify} style={{ display: 'grid', gap: 12 }}>

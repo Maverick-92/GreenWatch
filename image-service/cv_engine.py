@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 import io
 import json
 import math
@@ -9,10 +9,14 @@ from typing import Any, Dict, Optional, Tuple
 import cv2
 import numpy as np
 import requests
-from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
-from PIL import Image
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from PIL import Image, UnidentifiedImageError
 
+from auth_deps import rate_limit, require_supabase_user
 from species_engine import identify_species
+
+Image.MAX_IMAGE_PIXELS = 25_000_000
+ALLOWED_IMAGE_FORMATS = {"JPEG", "PNG", "WEBP"}
 
 router = APIRouter(tags=["CV Anti-Fraud"])
 
@@ -187,7 +191,21 @@ def _encode_ai_jpeg(img_bgr: np.ndarray, max_dim: int = AI_MAX_DIM) -> bytes:
     return buf.tobytes()
 
 
+def _validate_image_bytes(raw: bytes) -> None:
+    try:
+        with Image.open(io.BytesIO(raw)) as pil_img:
+            fmt = (pil_img.format or "").upper()
+            if fmt not in ALLOWED_IMAGE_FORMATS:
+                raise ValueError(f"Unsupported image format: {fmt or 'unknown'}. Allowed: JPEG, PNG, WEBP.")
+            pil_img.verify()
+    except Image.DecompressionBombError:
+        raise ValueError("Image dimensions exceed maximum allowed pixel limit.")
+    except (UnidentifiedImageError, OSError):
+        raise ValueError("Invalid or corrupted image file.")
+
+
 def _run_local_cv(raw: bytes, stored_hashes: list, drive_lat: Optional[float], drive_lng: Optional[float], geofence_radius_m: float) -> dict:
+    _validate_image_bytes(raw)
     img = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
     if img is None:
         raise ValueError("Invalid image file")
@@ -250,6 +268,7 @@ def _run_local_cv(raw: bytes, stored_hashes: list, drive_lat: Optional[float], d
 def reverse_geocode(
     lat: float = Query(..., ge=-90, le=90),
     lng: float = Query(..., ge=-180, le=180),
+    _rl: None = Depends(rate_limit("geocode", 30, 60)),
 ):
     key = (round(lat, 4), round(lng, 4))
     now = time.time()
@@ -286,6 +305,8 @@ def reverse_geocode(
         pass
 
     result = {"lat": lat, "lng": lng, "place_name": place_name, "short_area": short_area}
+    if len(_GEO_CACHE) > 1000:
+        _GEO_CACHE.clear()
     _GEO_CACHE[key] = (now + 24 * 3600, result)
     return result
 
@@ -297,6 +318,7 @@ async def verify_photo(
     drive_lat: Optional[float] = Form(None),
     drive_lng: Optional[float] = Form(None),
     geofence_radius_m: float = Form(500.0),
+    user: Dict[str, Any] = Depends(require_supabase_user),
 ):
     raw = await _read_upload_bounded(file)
 
@@ -304,6 +326,7 @@ async def verify_photo(
         stored = json.loads(existing_hashes)
         if not isinstance(stored, list):
             stored = []
+        stored = stored[:2000]
     except json.JSONDecodeError:
         stored = []
 

@@ -48,8 +48,13 @@ function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (ch) => HTML_ESCAPES[ch] || ch);
 }
 
+const SUPABASE_BASE = (import.meta.env.VITE_SUPABASE_URL || '').replace(/\/+$/, '');
+const ALLOWED_MEDIA_PREFIX = SUPABASE_BASE
+  ? `${SUPABASE_BASE}/storage/v1/object/public/sapling-photos/`
+  : '';
+
 function safeThumbHtml(photoUrl?: string | null, alt = 'Photo'): string {
-  if (!photoUrl || !/^https?:\/\//i.test(photoUrl)) return '';
+  if (!ALLOWED_MEDIA_PREFIX || !photoUrl || !photoUrl.startsWith(ALLOWED_MEDIA_PREFIX)) return '';
   return `<div style="margin-top:6px;"><img src="${escapeHtml(photoUrl)}" alt="${escapeHtml(alt)}" loading="lazy" onerror="this.style.display='none'" style="width:168px;max-width:100%;height:104px;object-fit:cover;border-radius:6px;display:block;border:1px solid #e5e7eb;" /></div>`;
 }
 
@@ -190,7 +195,13 @@ export function MapView({ supabase }: { supabase: SupabaseClient }) {
 
     let cancelled = false;
     setSentinelNotice({ type: 'info', text: t(lang, 'map.loading_tiles') });
-    fetch(`${API_BASE}/greenery-tiles?days=90&max_cloud=20`)
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        const token = data.session?.access_token;
+        const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+        return fetch(`${API_BASE}/greenery-tiles?days=90&max_cloud=20`, { headers });
+      })
       .then(async (r) => {
         if (!r.ok) {
           throw new Error(`HTTP ${r.status}`);

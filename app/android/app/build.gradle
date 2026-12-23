@@ -22,9 +22,20 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        release {
+            storeFile file(System.getenv("GW_KEYSTORE_PATH") ?: "release.keystore")
+            storePassword System.getenv("GW_KEYSTORE_PASS") ?: ""
+            keyAlias System.getenv("GW_KEY_ALIAS") ?: "greenwatch"
+            keyPassword System.getenv("GW_KEY_PASS") ?: ""
+        }
+    }
     buildTypes {
         release {
+            debuggable false
             minifyEnabled true
+            shrinkResources true
+            signingConfig signingConfigs.release
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }

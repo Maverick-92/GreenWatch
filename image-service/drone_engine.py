@@ -1,11 +1,12 @@
-﻿import asyncio
+import asyncio
 import base64
 from typing import Optional, Tuple
 
 import cv2
 import numpy as np
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 
+from auth_deps import require_supabase_user
 from cv_engine import extract_exif_gps
 
 router = APIRouter(prefix="/drone", tags=["Drone Aerial CV"])
@@ -211,6 +212,7 @@ async def analyze_drone_image(
     file: UploadFile = File(...),
     exg_threshold: float = Form(0.08),
     min_canopy_px: int = Form(120),
+    user: dict = Depends(require_supabase_user),
 ):
     raw = await _read_drone_upload_bounded(file)
     async with _DRONE_SEMAPHORE:
@@ -227,6 +229,7 @@ async def compare_drone_images(
     before_file: UploadFile = File(...),
     after_file: UploadFile = File(...),
     exg_threshold: float = Form(0.08),
+    user: dict = Depends(require_supabase_user),
 ):
     before_raw = await _read_drone_upload_bounded(before_file)
     after_raw = await _read_drone_upload_bounded(after_file)

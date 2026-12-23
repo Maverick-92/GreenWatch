@@ -9,19 +9,23 @@ from email.message import EmailMessage
 from typing import Any, Dict, List, Optional
 
 import requests
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
+
+from auth_deps import rate_limit, require_ngo_admin
 
 router = APIRouter(prefix="/org", tags=["Organizations, Roster & OTP"])
 
-OTP_SECRET = os.getenv("OTP_SECRET", os.getenv("OPS_TOKEN_SECRET", "gw-gmail-otp-hmac-2026"))
+OTP_SECRET = (os.getenv("OTP_SECRET") or os.getenv("OPS_TOKEN_SECRET") or "").strip()
 OTP_TTL_SECONDS = 600
+OTP_RESEND_COOLDOWN_SECONDS = 60
+_OTP_STORE_MAX_SIZE = 500
 _OTP_STORE: Dict[str, Dict[str, Any]] = {}
 
 
 def _relay_config() -> tuple[str, str]:
     url = os.getenv("GMAIL_RELAY_URL", "").strip()
-    secret = os.getenv("GMAIL_RELAY_SECRET", "gw-relay-2026").strip()
+    secret = os.getenv("GMAIL_RELAY_SECRET", "").strip()
     return url, secret
 
 
@@ -45,16 +49,18 @@ def _resend_key() -> str:
 
 
 def _email_configured() -> bool:
-    relay_url, _ = _relay_config()
+    relay_url, relay_secret = _relay_config()
     brevo_key, brevo_sender = _brevo_config()
     _, _, user, pw, _ = _smtp_config()
-    return bool(relay_url or (brevo_key and brevo_sender) or _resend_key() or (user and pw))
+    return bool((relay_url and relay_secret) or (brevo_key and brevo_sender) or _resend_key() or (user and pw))
 
 
 def _send_email(to_email: str, subject: str, body_text: str) -> tuple[bool, str]:
     # 1. Google Apps Script Gmail HTTPS Relay (Port 443 — never blocked on Render Free Tier)
     relay_url, relay_secret = _relay_config()
     if relay_url:
+        if not relay_secret:
+            return False, "relay_secret_not_configured"
         try:
             r = requests.post(
                 relay_url,
@@ -140,7 +146,10 @@ def _send_email(to_email: str, subject: str, body_text: str) -> tuple[bool, str]
 
 
 @router.get("/geocode")
-def forward_geocode(q: str = Query(..., min_length=2, max_length=160)):
+def forward_geocode(
+    q: str = Query(..., min_length=2, max_length=160),
+    _rl: None = Depends(rate_limit("geocode", 30, 60)),
+):
     query_text = q.strip()
     if not any(k in query_text.lower() for k in ("bengaluru", "bangalore", "india", "karnataka")):
         search_q = f"{query_text}, Bengaluru, Karnataka, India"
@@ -194,7 +203,12 @@ class DispatchDriveReq(BaseModel):
 
 
 @router.post("/dispatch-drive-notifications")
-def dispatch_drive_notifications(body: DispatchDriveReq):
+def dispatch_drive_notifications(
+    body: DispatchDriveReq,
+    admin: Dict[str, Any] = Depends(require_ngo_admin),
+):
+    if not admin.get("organization_id") or body.organization_id != admin["organization_id"]:
+        raise HTTPException(status_code=403, detail="Cannot dispatch notifications for another organization")
     sem_label = (
         f"Semesters {', '.join(str(s) for s in sorted(body.target_semesters))}"
         if body.target_semesters
@@ -286,11 +300,30 @@ class VerifyOtpReq(BaseModel):
 
 
 def _hash_otp(email: str, code: str) -> str:
+    if not OTP_SECRET:
+        raise HTTPException(status_code=503, detail="OTP secret is not configured")
     return hmac.new(OTP_SECRET.encode(), f"{email}:{code}".encode(), hashlib.sha256).hexdigest()
 
 
+def _prune_otp_store(now: float) -> None:
+    if len(_OTP_STORE) <= _OTP_STORE_MAX_SIZE:
+        return
+    expired = [k for k, v in _OTP_STORE.items() if now > float(v.get("exp", 0))]
+    for k in expired:
+        _OTP_STORE.pop(k, None)
+    if len(_OTP_STORE) > _OTP_STORE_MAX_SIZE:
+        oldest = sorted(_OTP_STORE.items(), key=lambda kv: float(kv[1].get("sent_at", 0)))
+        for k, _ in oldest[: len(_OTP_STORE) - _OTP_STORE_MAX_SIZE]:
+            _OTP_STORE.pop(k, None)
+
+
 @router.post("/send-otp")
-def send_gmail_otp(body: SendOtpReq):
+def send_gmail_otp(
+    body: SendOtpReq,
+    _rl: None = Depends(rate_limit("send_otp", 5, 600)),
+):
+    if not OTP_SECRET:
+        raise HTTPException(status_code=503, detail="OTP secret is not configured")
     clean_email = body.email.strip().lower()
     if "@" not in clean_email:
         raise HTTPException(status_code=400, detail="Valid email required")
@@ -298,10 +331,20 @@ def send_gmail_otp(body: SendOtpReq):
     if not _email_configured():
         return {"ok": False, "mode": "supabase_fallback", "message": "Use Supabase OTP fallback."}
 
+    now = time.time()
+    existing = _OTP_STORE.get(clean_email)
+    if existing and (now - float(existing.get("sent_at", 0))) < OTP_RESEND_COOLDOWN_SECONDS:
+        raise HTTPException(
+            status_code=429,
+            detail="Please wait 60 seconds before requesting another code.",
+        )
+
+    _prune_otp_store(now)
     code = f"{secrets.randbelow(900000) + 100000}"
     _OTP_STORE[clean_email] = {
         "hash": _hash_otp(clean_email, code),
-        "exp": time.time() + OTP_TTL_SECONDS,
+        "exp": now + OTP_TTL_SECONDS,
+        "sent_at": now,
         "attempts": 0,
     }
     subject = f"Your GreenWatch Verification Code: {code}"
@@ -318,6 +361,8 @@ def send_gmail_otp(body: SendOtpReq):
 
 @router.post("/verify-otp")
 def verify_gmail_otp(body: VerifyOtpReq):
+    if not OTP_SECRET:
+        raise HTTPException(status_code=503, detail="OTP secret is not configured")
     clean_email = body.email.strip().lower()
     clean_code = body.code.strip()
     record = _OTP_STORE.get(clean_email)
