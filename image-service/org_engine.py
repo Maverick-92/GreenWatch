@@ -75,7 +75,7 @@ def _send_email(to_email: str, subject: str, body_text: str) -> tuple[bool, str]
                         return True, "sent_gmail_relay"
                     return False, f"relay_rejected: {data.get('error', r.text[:120])}"
                 except Exception:
-                    return True, "sent_gmail_relay"
+                    return False, f"relay_non_json: {r.text[:120]}"
             return False, f"relay_http_{r.status_code}: {r.text[:120]}"
         except Exception as exc:
             return False, f"relay_error: {exc}"
@@ -360,7 +360,10 @@ def send_gmail_otp(
 
 
 @router.post("/verify-otp")
-def verify_gmail_otp(body: VerifyOtpReq):
+def verify_gmail_otp(
+    body: VerifyOtpReq,
+    _rl: None = Depends(rate_limit("verify_otp", 15, 600)),
+):
     if not OTP_SECRET:
         raise HTTPException(status_code=503, detail="OTP secret is not configured")
     clean_email = body.email.strip().lower()
