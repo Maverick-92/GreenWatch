@@ -1,18 +1,71 @@
-import { MapView } from './pages/MapView';
-import { CuttingAlert } from './pages/CuttingAlert';
-import { AdminDashboard } from './pages/AdminDashboard';
-import CreateDrive from './pages/CreateDrive';
+import { type ComponentProps, lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import type { RestorationSeed } from './pages/CreateDrive';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { VolunteerBadgesAndLeaderboard } from './components/VolunteerBadgesAndLeaderboard';
 import { GoogleOtpGate } from './components/GoogleOtpGate';
 import { startDriveNotificationWatcher } from './lib/appNotifications';
-import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './lib/supabaseClient';
 import { getPendingTotalCount, syncAllPending } from './lib/offlineSync';
 import Auth from './pages/Auth';
 import Capture from './pages/Capture';
-import DroneAudit from './pages/DroneAudit';
+
+const LazyMapView = lazy(() => import('./pages/MapView').then((m) => ({ default: m.MapView })));
+const LazyCuttingAlert = lazy(() => import('./pages/CuttingAlert').then((m) => ({ default: m.CuttingAlert })));
+const LazyAdminDashboard = lazy(() => import('./pages/AdminDashboard').then((m) => ({ default: m.AdminDashboard })));
+const LazyCreateDrive = lazy(() => import('./pages/CreateDrive'));
+const LazyDroneAudit = lazy(() => import('./pages/DroneAudit'));
+const LazyVolunteerBadgesAndLeaderboard = lazy(() =>
+  import('./components/VolunteerBadgesAndLeaderboard').then((m) => ({ default: m.VolunteerBadgesAndLeaderboard }))
+);
+
+const LazyFallback = ({ label }: { label: string }) => (
+  <div className="gw-card" style={{ margin: '16px auto', maxWidth: 560, textAlign: 'center', fontSize: 13.5 }}>
+    Loading {label}...
+  </div>
+);
+
+function MapView(props: ComponentProps<typeof LazyMapView>) {
+  return (
+    <Suspense fallback={<LazyFallback label="map" />}>
+      <LazyMapView {...props} />
+    </Suspense>
+  );
+}
+function CuttingAlert(props: ComponentProps<typeof LazyCuttingAlert>) {
+  return (
+    <Suspense fallback={<LazyFallback label="cutting alert workflow" />}>
+      <LazyCuttingAlert {...props} />
+    </Suspense>
+  );
+}
+function AdminDashboard(props: ComponentProps<typeof LazyAdminDashboard>) {
+  return (
+    <Suspense fallback={<LazyFallback label="admin workspace" />}>
+      <LazyAdminDashboard {...props} />
+    </Suspense>
+  );
+}
+function CreateDrive(props: ComponentProps<typeof LazyCreateDrive>) {
+  return (
+    <Suspense fallback={<LazyFallback label="drive planner" />}>
+      <LazyCreateDrive {...props} />
+    </Suspense>
+  );
+}
+function DroneAudit() {
+  return (
+    <Suspense fallback={<LazyFallback label="drone audit" />}>
+      <LazyDroneAudit />
+    </Suspense>
+  );
+}
+function VolunteerBadgesAndLeaderboard(props: ComponentProps<typeof LazyVolunteerBadgesAndLeaderboard>) {
+  return (
+    <Suspense fallback={<LazyFallback label="leaderboard" />}>
+      <LazyVolunteerBadgesAndLeaderboard {...props} />
+    </Suspense>
+  );
+}
 import PublicHome from './pages/PublicHome';
 import Survival from './pages/Survival';
 import ProfileSetup from './pages/ProfileSetup';
@@ -140,6 +193,7 @@ export default function App() {
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [pendingCount, setPendingCount] = useState(0);
   const [showCreateDrive, setShowCreateDrive] = useState(false);
+  const [driveSeed, setDriveSeed] = useState<RestorationSeed | null>(null);
   const [drivesVersion, setDrivesVersion] = useState(0);
   const [syncing, setSyncing] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
@@ -249,7 +303,7 @@ export default function App() {
           let orgType: string | null = null;
           if (data.organization_id) {
             const { data: orgRow } = await supabase
-              .from('organizations')
+              .from('public_organizations')
               .select('name, org_type')
               .eq('id', data.organization_id)
               .maybeSingle();
@@ -364,8 +418,13 @@ export default function App() {
         organizationId={profile?.organization_id}
         orgName={profile?.org_name}
         orgType={profile?.org_type}
-        onBack={() => setShowCreateDrive(false)}
+        initialSeed={driveSeed}
+        onBack={() => {
+          setDriveSeed(null);
+          setShowCreateDrive(false);
+        }}
         onCreated={(summary) => {
+          setDriveSeed(null);
           setShowCreateDrive(false);
           setDrivesVersion((v) => v + 1);
           setSyncNotice(summary || 'New plantation drive created and live across your organization.');
@@ -613,7 +672,7 @@ export default function App() {
                 organizationId={profile?.organization_id}
                 orgName={profile?.org_name}
                 orgType={profile?.org_type}
-                onOpenCreateDrive={() => setShowCreateDrive(true)}
+                onOpenCreateDrive={(seed) => { setDriveSeed(seed ?? null); setShowCreateDrive(true); }}
               />
             )}
           </ErrorBoundary>

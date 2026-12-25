@@ -3,7 +3,11 @@ import { supabase } from '../lib/supabaseClient';
 import { Capacitor } from '@capacitor/core';
 import { Browser } from '@capacitor/browser';
 import { t, useLang } from '../lib/i18n';
-import type { Organization } from '../lib/orgs';
+interface PublicOrg {
+  id: string;
+  name: string;
+  org_type: string;
+}
 
 interface AuthProps {
   initialMode?: 'login' | 'signup';
@@ -44,9 +48,11 @@ export default function Auth({
   const [branch, setBranch] = useState('CSE (AI & ML)');
   const [semester, setSemester] = useState('3');
 
-  // Dynamic organizations loaded live from Supabase (zero hardcoded orgs)
-  const [orgs, setOrgs] = useState<Organization[]>([]);
+  // Dynamic organizations loaded from safe public_organizations view (no join_code exposed)
+  const [orgs, setOrgs] = useState<PublicOrg[]>([]);
   const [selectedOrgId, setSelectedOrgId] = useState('');
+  const [joinCode, setJoinCode] = useState('');
+  const [adminPasskey, setAdminPasskey] = useState('');
   const [adminOrgAction, setAdminOrgAction] = useState<'create' | 'join'>('create');
   const [newOrgName, setNewOrgName] = useState('');
   const [newOrgType, setNewOrgType] = useState<'nss' | 'ngo' | 'municipal'>('nss');
@@ -56,11 +62,11 @@ export default function Auth({
 
   useEffect(() => {
     supabase
-      .from('organizations')
-      .select('id, name, org_type, join_code')
+      .from('public_organizations')
+      .select('id, name, org_type')
       .order('name', { ascending: true })
       .then(({ data }) => {
-        const list = (data || []) as Organization[];
+        const list = (data || []) as PublicOrg[];
         setOrgs(list);
         if (list.length > 0) {
           setSelectedOrgId(list[0].id);
@@ -108,11 +114,15 @@ export default function Auth({
           });
           return;
         }
-        if (orgs.length > 0 && !selectedOrgId) {
-          setMessage({ type: 'danger', text: 'Select your NGO or College NSS organization.' });
+        if (joinCode.trim().length < 4) {
+          setMessage({ type: 'danger', text: 'Enter the Organization Join Code provided by your NSS/NGO coordinator.' });
           return;
         }
       } else {
+        if (adminPasskey.trim().length < 6) {
+          setMessage({ type: 'danger', text: 'Enter the Maintainer Passkey issued to your organization.' });
+          return;
+        }
         if (adminOrgAction === 'create' || orgs.length === 0) {
           if (newOrgName.trim().length < 3) {
             setMessage({ type: 'danger', text: 'Enter your new Organization / NSS name (min 3 characters).' });
@@ -133,13 +143,11 @@ export default function Auth({
       try {
         const isCreatingNewOrg = role === 'ngo_admin' && (adminOrgAction === 'create' || orgs.length === 0);
         const chosenOrgObj = orgs.find((o) => o.id === selectedOrgId);
-        const finalOrgOrUsn =
-          role === 'volunteer'
-            ? normalizedUsn
-            : isCreatingNewOrg
-              ? newOrgName.trim()
-              : chosenOrgObj?.name || newOrgName.trim();
+        const targetOrgName = isCreatingNewOrg ? newOrgName.trim() : chosenOrgObj?.name || newOrgName.trim();
+        const targetOrgType = isCreatingNewOrg ? newOrgType : chosenOrgObj?.org_type || newOrgType;
+        const finalOrgOrUsn = role === 'volunteer' ? normalizedUsn : targetOrgName;
 
+        // Only send non-privileged profile metadata; DB trigger hardcodes role='volunteer' & org=NULL
         const { data, error } = await supabase.auth.signUp({
           email: cleanEmail,
           password,
@@ -147,12 +155,8 @@ export default function Auth({
             emailRedirectTo: getRedirectUrl(),
             data: {
               name: cleanName,
-              role,
               org_or_usn: finalOrgOrUsn,
               phone: cleanPhone,
-              organization_id: isCreatingNewOrg ? '' : selectedOrgId,
-              new_org_name: isCreatingNewOrg ? newOrgName.trim() : '',
-              org_type: newOrgType,
               branch: role === 'volunteer' ? branch : '',
               semester: role === 'volunteer' ? semester : '',
             },
@@ -167,12 +171,25 @@ export default function Auth({
         }
 
         if (data.session) {
+          if (role === 'ngo_admin') {
+            const { error: pkErr } = await supabase.rpc('redeem_org_passkey', {
+              p_passkey: adminPasskey.trim(),
+              p_org_name: targetOrgName,
+              p_org_type: targetOrgType,
+            });
+            if (pkErr) throw pkErr;
+          } else {
+            const { error: joinErr } = await supabase.rpc('join_org_by_code', {
+              p_join_code: joinCode.trim(),
+            });
+            if (joinErr) throw joinErr;
+          }
           onAuthSuccess();
         } else {
           setMode('check_email');
           setMessage({
             type: 'info',
-            text: `Confirmation link sent to ${cleanEmail}. Open your inbox (or Spam), tap "Confirm email address", then return here.`,
+            text: `Confirmation link sent to ${cleanEmail}. Confirm your email, then sign in to finish linking your organization via Join Code or Admin Passkey.`,
           });
         }
       } catch (err) {
@@ -435,6 +452,21 @@ export default function Auth({
                       className="gw-field"
                       style={{ padding: 10, borderRadius: 10, background: 'rgba(27,67,50,0.05)', display: 'grid', gap: 10 }}
                     >
+                      <div>
+                        <label className="gw-label">Maintainer Passkey (Required)</label>
+                        <input
+                          className="gw-input"
+                          type="password"
+                          required
+                          placeholder="Issued by GreenWatch maintainer"
+                          value={adminPasskey}
+                          onChange={(e) => setAdminPasskey(e.target.value)}
+                        />
+                        <div style={{ fontSize: 11.5, marginTop: 4, color: 'var(--ink-tertiary)' }}>
+                          Admin onboarding is passkey-gated to prevent unauthorized organization spoofing.
+                        </div>
+                      </div>
+
                       {orgs.length > 0 && (
                         <div className="gw-segmented" style={{ marginBottom: 0 }}>
                           <button
@@ -499,25 +531,18 @@ export default function Auth({
                   ) : (
                     <>
                       <div className="gw-field">
-                        <label className="gw-label">Organization / NGO / NSS Unit</label>
-                        {orgs.length === 0 ? (
-                          <div style={{ fontSize: 12, color: '#b45309', padding: '6px 0' }}>
-                            No organizations created yet. Ask your NGO/NSS admin to create the organization first, or register now and pick it in Profile Setup.
-                          </div>
-                        ) : (
-                          <select
-                            className="gw-select"
-                            required
-                            value={selectedOrgId}
-                            onChange={(e) => setSelectedOrgId(e.target.value)}
-                          >
-                            {orgs.map((o) => (
-                              <option key={o.id} value={o.id}>
-                                {o.name} ({o.org_type.toUpperCase()})
-                              </option>
-                            ))}
-                          </select>
-                        )}
+                        <label className="gw-label">Organization Join Code (Required)</label>
+                        <input
+                          className="gw-input"
+                          required
+                          value={joinCode}
+                          onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+                          placeholder="e.g., RNSITNSS-8626"
+                        />
+                        <div style={{ fontSize: 11.5, marginTop: 4, color: 'var(--ink-tertiary)' }}>
+                          Ask your NSS/NGO coordinator for your unit's Join Code.
+                          {orgs.length > 0 && ` Active orgs: ${orgs.map((o) => o.name).join(', ')}.`}
+                        </div>
                       </div>
 
                       <div className="gw-field">

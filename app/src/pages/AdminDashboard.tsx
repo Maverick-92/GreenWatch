@@ -1,3 +1,4 @@
+import type { RestorationSeed } from './CreateDrive';
 import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { API_BASE_URL } from '../lib/supabaseClient';
@@ -94,7 +95,7 @@ export function AdminDashboard({
   organizationId?: string | null;
   orgName?: string | null;
   orgType?: string | null;
-  onOpenCreateDrive: () => void;
+  onOpenCreateDrive: (seed?: RestorationSeed) => void;
 }) {
   const lang = useLang();
   const [queue, setQueue] = useState<QueueTreeRow[]>([]);
@@ -105,6 +106,28 @@ export function AdminDashboard({
   const [rosterSemFilter, setRosterSemFilter] = useState<string>('all');
   const [verifiedTotal, setVerifiedTotal] = useState(0);
   const [cuttingAlertsCount, setCuttingAlertsCount] = useState(0);
+  const [cuttingReports, setCuttingReports] = useState<
+    Array<{
+      id: number;
+      lat: number;
+      lng: number;
+      photo_url: string | null;
+      description: string | null;
+      status: string | null;
+      created_at: string;
+      violator_category?: string | null;
+      permit_notice_posted?: boolean | null;
+      tree_count_estimate?: number | null;
+      authority_ref_no?: string | null;
+      escalated_to?: string | null;
+      linked_drive_id?: number | null;
+    }>
+  >([]);
+  const [clearingZones, setClearingZones] = useState<
+    Record<number, { nearby_alerts_14d: number; cluster_trees_affected: number; cluster_canopy_debt: number }>
+  >({});
+  const [authorityRefs, setAuthorityRefs] = useState<Record<number, string>>({});
+  const [cuttingBusyId, setCuttingBusyId] = useState<number | null>(null);
   const [busyId, setBusyId] = useState<string | number | null>(null);
   const [uploadingCsv, setUploadingCsv] = useState(false);
   const [sendingNudges, setSendingNudges] = useState(false);
@@ -123,9 +146,19 @@ export function AdminDashboard({
       drivesQuery.eq('organization_id', organizationId);
     }
 
-    const [drivesRes, cutRes, rosterRes, volRes, notifRes] = await Promise.all([
+    const [drivesRes, cutRes, zonesRes, rosterRes, volRes, notifRes] = await Promise.all([
       drivesQuery,
-      supabase.from('public_cutting_reports').select('id', { count: 'exact', head: true }),
+      supabase
+        .from('public_cutting_reports')
+        .select(
+          'id, lat, lng, photo_url, description, status, created_at, violator_category, permit_notice_posted, tree_count_estimate, authority_ref_no, escalated_to, linked_drive_id',
+          { count: 'exact' }
+        )
+        .order('created_at', { ascending: false })
+        .limit(30),
+      supabase
+        .from('active_clearing_zones')
+        .select('report_id, nearby_alerts_14d, cluster_trees_affected, cluster_canopy_debt'),
       organizationId
         ? supabase
             .from('org_student_roster')
@@ -156,6 +189,33 @@ export function AdminDashboard({
     const orgDrives = (drivesRes.data || []) as DriveRow[];
     setDrives(orgDrives);
     if (typeof cutRes.count === 'number') setCuttingAlertsCount(cutRes.count);
+    if (cutRes.data) {
+      const rows = cutRes.data as typeof cuttingReports;
+      setCuttingReports(rows);
+      setAuthorityRefs((prev) => {
+        const next = { ...prev };
+        for (const r of rows) {
+          if (next[r.id] === undefined) next[r.id] = r.authority_ref_no || '';
+        }
+        return next;
+      });
+    }
+    if (zonesRes && !zonesRes.error && zonesRes.data) {
+      const zMap: Record<number, { nearby_alerts_14d: number; cluster_trees_affected: number; cluster_canopy_debt: number }> = {};
+      for (const z of zonesRes.data as Array<{
+        report_id: number;
+        nearby_alerts_14d: number;
+        cluster_trees_affected: number;
+        cluster_canopy_debt: number;
+      }>) {
+        zMap[z.report_id] = {
+          nearby_alerts_14d: z.nearby_alerts_14d,
+          cluster_trees_affected: z.cluster_trees_affected,
+          cluster_canopy_debt: z.cluster_canopy_debt,
+        };
+      }
+      setClearingZones(zMap);
+    }
     if (rosterRes.data) setRoster(rosterRes.data as RosterStudent[]);
     if (volRes.data) setVolunteers(volRes.data as OrgVolunteer[]);
     if (notifRes.data) setNotifs(notifRes.data as NotifRow[]);
@@ -432,7 +492,7 @@ export function AdminDashboard({
               Isolated organization workspace ({(orgType || 'ngo').toUpperCase()}) {'\u00b7'} {volunteers.length} registered volunteer(s)
             </p>
           </div>
-          <button type="button" className="gw-btn primary sm" onClick={onOpenCreateDrive}>
+          <button type="button" className="gw-btn primary sm" onClick={() => onOpenCreateDrive()}>
             {t(lang, 'admin.create_drive_btn')}
           </button>
         </div>
@@ -489,6 +549,194 @@ export function AdminDashboard({
             ))}
           </div>
         )}
+      </div>
+
+      {/* KPTA 1976 Tree-Cutting Triage, 1:10 Canopy Debt & Restoration Loop */}
+      <div className="gw-card" style={{ margin: 0 }}>
+        {(() => {
+          const openReports = cuttingReports.filter((r) => (r.status || 'open') !== 'restored');
+          const openDebt = openReports.reduce((acc, r) => acc + Math.max(1, r.tree_count_estimate ?? 1) * 10, 0);
+          const hotspotCount = Object.keys(clearingZones).length;
+          const violatorNames: Record<string, string> = {
+            private_builder: 'Private Builder (OC Hold)',
+            civic_contractor: 'Civic Contractor (Work Order Check)',
+            civic_agency: 'Civic Agency (HC / TEC Notice)',
+            root_concretization: 'Root Concretization',
+            unknown: 'Unidentified Crew',
+          };
+
+          async function updateAlertStatus(reportId: number, nextStatus: 'verified' | 'escalated' | 'restored') {
+            setCuttingBusyId(reportId);
+            setNotice(null);
+            try {
+              const refVal = (authorityRefs[reportId] || '').trim() || null;
+              const { error: updErr } = await supabase
+                .from('cutting_reports')
+                .update({ status: nextStatus, authority_ref_no: refVal })
+                .eq('id', reportId);
+              if (updErr) throw updErr;
+              setNotice(`Cutting alert #${reportId} updated to "${nextStatus}".`);
+              await load();
+            } catch (err) {
+              setNotice(`Failed to update alert #${reportId}: ${(err as Error).message}`);
+            } finally {
+              setCuttingBusyId(null);
+            }
+          }
+
+          return (
+            <>
+              <div className="gw-card-head" style={{ marginBottom: 10 }}>
+                <div>
+                  <h3 className="gw-card-title">KPTA Tree-Cutting Triage & 1:10 Canopy Debt</h3>
+                  <p className="gw-card-sub" style={{ marginTop: 2 }}>
+                    Verify civic/builder alerts, log BBMP/Forest Cell Ref IDs, and convert felled sites into 1:10 restoration drives.
+                  </p>
+                </div>
+                <span className="gw-badge" style={{ background: openDebt > 0 ? '#dc2626' : '#1b4332', color: '#fff' }}>
+                  {openDebt} saplings owed
+                </span>
+              </div>
+
+              {hotspotCount > 0 && (
+                <div className="gw-alert danger" style={{ marginBottom: 10, fontSize: 12.5 }}>
+                  <strong>PostGIS Active Clearing Zone Detected:</strong> {hotspotCount} alert(s) clustered within 200 m over the last 14 days — prioritize immediate escalation & restoration drive.
+                </div>
+              )}
+
+              {cuttingReports.length === 0 ? (
+                <p className="gw-card-sub" style={{ margin: 0 }}>
+                  No tree-cutting alerts reported yet.
+                </p>
+              ) : (
+                <div style={{ display: 'grid', gap: 10 }}>
+                  {cuttingReports.slice(0, 10).map((rep) => {
+                    const st = rep.status || 'open';
+                    const trees = Math.max(1, rep.tree_count_estimate ?? 1);
+                    const debt = trees * 10;
+                    const vKey = rep.violator_category || 'unknown';
+                    const vLabel = violatorNames[vKey] || vKey;
+                    const zone = clearingZones[rep.id];
+                    const busyRep = cuttingBusyId === rep.id;
+
+                    return (
+                      <div
+                        key={rep.id}
+                        style={{
+                          padding: 10,
+                          borderRadius: 10,
+                          border: zone ? '1.5px solid #dc2626' : '1px solid rgba(0,0,0,0.08)',
+                          background: st === 'restored' ? 'rgba(27,67,50,0.05)' : 'rgba(220,38,38,0.03)',
+                          display: 'grid',
+                          gap: 8,
+                          fontSize: 12.5,
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                          <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+                            {rep.photo_url && (
+                              <img
+                                src={rep.photo_url}
+                                alt={`Alert ${rep.id}`}
+                                onClick={() => setZoomPhoto(rep.photo_url)}
+                                style={{
+                                  width: 52,
+                                  height: 52,
+                                  borderRadius: 8,
+                                  objectFit: 'cover',
+                                  cursor: 'pointer',
+                                  flexShrink: 0,
+                                }}
+                              />
+                            )}
+                            <div>
+                              <div style={{ fontWeight: 700 }}>
+                                #{rep.id} {'\u00b7'} {vLabel}
+                              </div>
+                              <div style={{ color: 'var(--ink-secondary)', marginTop: 2 }}>
+                                {rep.description || 'Tree-cutting incident'}
+                              </div>
+                              <div style={{ fontSize: 11.5, color: 'var(--ink-tertiary)', marginTop: 3 }}>
+                                {trees} tree(s) {'\u00b7'} <strong>1:10 debt: {debt} saplings</strong> {'\u00b7'}{' '}
+                                <span style={{ color: rep.permit_notice_posted ? '#b45309' : '#dc2626', fontWeight: 600 }}>
+                                  {rep.permit_notice_posted ? 'Permit Notice Claimed' : 'No Permit Notice'}
+                                </span>
+                                {zone && (
+                                  <span style={{ marginLeft: 6, color: '#dc2626', fontWeight: 700 }}>
+                                    {'\u00b7'} ACTIVE CLEARING ZONE ({zone.nearby_alerts_14d} alerts / 200 m)
+                                  </span>
+                                )}
+                              </div>
+                              {rep.escalated_to && (
+                                <div style={{ fontSize: 11, color: '#78350f', marginTop: 2 }}>
+                                  Route: {rep.escalated_to}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                          <span className={`gw-badge ${st === 'restored' ? 'ok' : 'neutral'}`}>{st}</span>
+                        </div>
+
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                          <input
+                            className="gw-input"
+                            style={{ flex: '1 1 160px', padding: '5px 8px', fontSize: 12 }}
+                            placeholder="BBMP / Forest Cell / HC Ref #"
+                            value={authorityRefs[rep.id] ?? ''}
+                            onChange={(e) =>
+                              setAuthorityRefs((prev) => ({ ...prev, [rep.id]: e.target.value }))
+                            }
+                          />
+                          {st !== 'verified' && st !== 'restored' && (
+                            <button
+                              type="button"
+                              className="gw-btn sm"
+                              disabled={busyRep}
+                              onClick={() => updateAlertStatus(rep.id, 'verified')}
+                            >
+                              Verify
+                            </button>
+                          )}
+                          {st !== 'escalated' && st !== 'restored' && (
+                            <button
+                              type="button"
+                              className="gw-btn sm"
+                              disabled={busyRep}
+                              onClick={() => updateAlertStatus(rep.id, 'escalated')}
+                            >
+                              Mark Escalated
+                            </button>
+                          )}
+                          {rep.linked_drive_id ? (
+                            <span className="gw-badge ok">Linked Drive #{rep.linked_drive_id}</span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="gw-btn primary sm"
+                              disabled={busyRep}
+                              onClick={() =>
+                                onOpenCreateDrive({
+                                  reportId: rep.id,
+                                  lat: rep.lat,
+                                  lng: rep.lng,
+                                  title: `KPTA Restoration Drive (Alert #${rep.id})`,
+                                  targetCount: debt,
+                                  violatorLabel: vLabel,
+                                })
+                              }
+                            >
+                              Convert to Restoration Drive ({debt})
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          );
+        })()}
       </div>
 
       {/* Student / Member Database CSV Upload & Unregistered Cohort Email Nudges */}

@@ -34,6 +34,10 @@ interface CuttingRow {
   lat?: number | null;
   lng?: number | null;
   created_at?: string | null;
+  violator_category?: string | null;
+  permit_notice_posted?: boolean | null;
+  tree_count_estimate?: number | null;
+  linked_drive_id?: number | null;
 }
 
 const HTML_ESCAPES: Record<string, string> = {
@@ -148,10 +152,33 @@ export function MapView({ supabase }: { supabase: SupabaseClient }) {
         if (typeof cut.lat !== 'number' || typeof cut.lng !== 'number') continue;
         cCount += 1;
         const descLabel = escapeHtml(cut.description || 'Reported incident');
-        const m = L.marker([cut.lat, cut.lng], { icon: pinIcon('#dc2626') }).bindPopup(
-          `<div style="min-width:168px;max-width:210px;font-size:12.5px;line-height:1.4;">` +
-            `<strong style="color:#dc2626;">Tree-Cutting Alert</strong><br/>` +
-            `<span>${descLabel}</span>` +
+        const violatorLabels: Record<string, string> = {
+          private_builder: 'Private Builder',
+          civic_contractor: 'Civic Contractor',
+          civic_agency: 'Civic Agency / Infra',
+          root_concretization: 'Root Concretization',
+          unknown: 'Unidentified Crew',
+        };
+        const isRestored = cut.status === 'restored';
+        const pinColor = isRestored ? '#1b4332' : '#dc2626';
+        const vLabel = escapeHtml(
+          violatorLabels[cut.violator_category || 'unknown'] || cut.violator_category || 'Unidentified Crew'
+        );
+        const treesEst = Math.max(1, Number(cut.tree_count_estimate) || 1);
+        const debtSaplings = treesEst * 10;
+        const permitTag = cut.permit_notice_posted
+          ? '<span style="color:#b45309;font-weight:600;">Permit Claimed</span>'
+          : '<span style="color:#dc2626;font-weight:600;">No Permit Notice</span>';
+        const statusTag = escapeHtml(cut.status || 'open');
+        const m = L.marker([cut.lat, cut.lng], { icon: pinIcon(pinColor) }).bindPopup(
+          `<div style="min-width:176px;max-width:225px;font-size:12.5px;line-height:1.4;">` +
+            `<strong style="color:${pinColor};">KPTA Alert · ${vLabel}</strong><br/>` +
+            `<span>${descLabel}</span><br/>` +
+            `<span style="font-size:11.5px;">${treesEst} tree(s) · <strong>1:10 debt: ${debtSaplings}</strong></span><br/>` +
+            `<span style="font-size:11.5px;">${permitTag} · Status: <strong>${statusTag}</strong></span>` +
+            (cut.linked_drive_id
+              ? `<br/><span style="font-size:11px;color:#1b4332;font-weight:600;">Linked Restoration Drive #${escapeHtml(String(cut.linked_drive_id))}</span>`
+              : '') +
             safeThumbHtml(cut.photo_url, 'Cutting Alert') +
             `</div>`
         );

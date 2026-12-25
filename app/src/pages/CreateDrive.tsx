@@ -8,12 +8,22 @@ import { acquireDeviceGps } from '../lib/location';
 import { forwardGeocode, type GeocodeResult } from '../lib/orgs';
 import { t, useLang } from '../lib/i18n';
 
+export interface RestorationSeed {
+  reportId: number;
+  lat: number;
+  lng: number;
+  title: string;
+  targetCount: number;
+  violatorLabel?: string;
+}
+
 interface CreateDriveProps {
   supabase: SupabaseClient;
   organizerId: string;
   organizationId?: string | null;
   orgName?: string | null;
   orgType?: string | null;
+  initialSeed?: RestorationSeed | null;
   onBack: () => void;
   onCreated: (summary?: string) => void;
 }
@@ -26,21 +36,24 @@ export default function CreateDrive({
   organizationId = null,
   orgName = null,
   orgType = null,
+  initialSeed = null,
   onBack,
   onCreated,
 }: CreateDriveProps) {
   const lang = useLang();
   const today = new Date().toISOString().slice(0, 10);
 
-  const [title, setTitle] = useState('');
+  const [title, setTitle] = useState(initialSeed?.title || '');
   const [driveDate, setDriveDate] = useState(today);
-  const [targetCount, setTargetCount] = useState('100');
-  const [radiusM, setRadiusM] = useState('500');
+  const [targetCount, setTargetCount] = useState(
+    initialSeed ? String(Math.max(10, initialSeed.targetCount)) : '100'
+  );
+  const [radiusM, setRadiusM] = useState(initialSeed ? '250' : '500');
   const [status, setStatus] = useState<'ongoing' | 'upcoming' | 'completed'>('ongoing');
 
-  // Pin state (defaults to Bengaluru center; moves via search, tap, drag, or GPS)
-  const [lat, setLat] = useState<number>(12.9022);
-  const [lng, setLng] = useState<number>(77.5186);
+  // Pin state (defaults to Bengaluru center or KPTA cutting alert coordinates)
+  const [lat, setLat] = useState<number>(initialSeed?.lat ?? 12.9022);
+  const [lng, setLng] = useState<number>(initialSeed?.lng ?? 77.5186);
   const [areaName, setAreaName] = useState('Tap map or search a place to drop pin...');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<GeocodeResult[]>([]);
@@ -220,6 +233,12 @@ export default function CreateDrive({
 
       if (insertErr) throw insertErr;
       const driveId = created.id as number;
+      if (initialSeed?.reportId) {
+        await supabase
+          .from('cutting_reports')
+          .update({ linked_drive_id: driveId, status: 'restored' })
+          .eq('id', initialSeed.reportId);
+      }
       localStorage.removeItem('greenwatch_drives_cache_v1');
 
       // Auto-notify ONLY this org's volunteers + unregistered students in selected semesters
@@ -383,6 +402,15 @@ export default function CreateDrive({
           </button>
           <span className="gw-badge ok">{orgName || 'NGO / NSS Admin'}</span>
         </div>
+
+        {initialSeed && (
+          <div className="gw-alert info" style={{ margin: 0 }}>
+            <strong>KPTA 1:10 Restoration Mode:</strong> Pre-pinned to Cutting Alert #{initialSeed.reportId}
+            {initialSeed.violatorLabel ? ` (${initialSeed.violatorLabel})` : ''} with a statutory target of{' '}
+            <strong>{initialSeed.targetCount} saplings</strong>. Creating this drive automatically links and marks the
+            alert as <strong>restored</strong>.
+          </div>
+        )}
 
         <div className="gw-card" style={{ margin: 0 }}>
           <h2 className="gw-card-title" style={{ marginBottom: 4 }}>{t(lang, 'create_drive.title')}</h2>
