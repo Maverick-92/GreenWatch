@@ -17,7 +17,10 @@ if str(SERVICE_DIR) not in sys.path:
 import cv_engine  # noqa: E402
 
 app = FastAPI()
+import auth_deps
 app.include_router(cv_engine.router)
+app.dependency_overrides[auth_deps.require_supabase_user] = lambda: {"id": "test-user", "email": "test@rnsit.test"}
+app.dependency_overrides[auth_deps.require_ngo_admin] = lambda: {"id": "test-admin", "role": "ngo_admin", "organization_id": "test-org"}
 client = TestClient(app)
 
 
@@ -122,6 +125,17 @@ def test_clean_sapling_auto_verified_and_ai_payload_downscaled(monkeypatch):
         }
 
     monkeypatch.setattr(cv_engine, "identify_species", fake_ai)
+    monkeypatch.setattr(
+        cv_engine,
+        "extract_exif_gps",
+        lambda _raw: {
+            "has_exif_gps": True,
+            "has_camera_exif": True,
+            "lat": 12.9022,
+            "lng": 77.5186,
+            "timestamp": "2026:12:11 10:00:00",
+        },
+    )
     raw = _encode_jpg(_make_sharp_foliage(width=2000, height=1500))
 
     res = client.post(
@@ -221,3 +235,13 @@ def test_rejects_oversized_and_invalid_uploads(monkeypatch):
     monkeypatch.setattr(cv_engine, "MAX_UPLOAD_BYTES", 1024)
     huge = client.post("/verify-photo", files={"file": ("big.jpg", b"x" * 2048, "image/jpeg")})
     assert huge.status_code == 413
+
+
+def test_test_cv_engine_requires_auth():
+    saved = dict(app.dependency_overrides)
+    app.dependency_overrides.clear()
+    try:
+        res = client.post("/verify-photo", files={"file": ("x.jpg", b"abc", "image/jpeg")})
+        assert res.status_code == 401
+    finally:
+        app.dependency_overrides.update(saved)

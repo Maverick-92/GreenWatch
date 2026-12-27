@@ -13,7 +13,10 @@ if str(SERVICE_DIR) not in sys.path:
 import drone_engine  # noqa: E402
 
 app = FastAPI()
+import auth_deps
 app.include_router(drone_engine.router)
+app.dependency_overrides[auth_deps.require_supabase_user] = lambda: {"id": "test-user", "email": "test@rnsit.test"}
+app.dependency_overrides[auth_deps.require_ngo_admin] = lambda: {"id": "test-admin", "role": "ngo_admin", "organization_id": "test-org"}
 client = TestClient(app)
 
 
@@ -118,3 +121,13 @@ def test_drone_rejects_invalid_and_oversized_files(monkeypatch):
     monkeypatch.setattr(drone_engine, "MAX_DRONE_UPLOAD_BYTES", 1024)
     huge = client.post("/drone/analyze", files={"file": ("huge.jpg", b"x" * 2048, "image/jpeg")})
     assert huge.status_code == 413
+
+
+def test_test_drone_engine_requires_auth():
+    saved = dict(app.dependency_overrides)
+    app.dependency_overrides.clear()
+    try:
+        res = client.post("/drone/analyze", files={"file": ("x.jpg", b"abc", "image/jpeg")})
+        assert res.status_code == 401
+    finally:
+        app.dependency_overrides.update(saved)

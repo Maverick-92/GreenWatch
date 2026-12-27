@@ -13,14 +13,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from auth_deps import rate_limit, require_ngo_admin
+from state_store import otp_delete, otp_get, otp_set
 
 router = APIRouter(prefix="/org", tags=["Organizations, Roster & OTP"])
 
 OTP_SECRET = (os.getenv("OTP_SECRET") or os.getenv("OPS_TOKEN_SECRET") or "").strip()
 OTP_TTL_SECONDS = 600
 OTP_RESEND_COOLDOWN_SECONDS = 60
-_OTP_STORE_MAX_SIZE = 500
-_OTP_STORE: Dict[str, Dict[str, Any]] = {}
+# OTP state is managed by state_store.py (Redis when REDIS_URL is set, RAM fallback otherwise)
 
 
 def _relay_config() -> tuple[str, str]:
@@ -126,7 +126,7 @@ def _send_email(to_email: str, subject: str, body_text: str) -> tuple[bool, str]
     try:
         msg = EmailMessage()
         msg["Subject"] = subject
-        msg["From"] = f"GreenWatch <{sender}>"
+        msg["From"] = sender if "<" in sender else f"GreenWatch <{sender}>"
         msg["To"] = to_email
         msg.set_content(body_text)
 
@@ -305,18 +305,6 @@ def _hash_otp(email: str, code: str) -> str:
     return hmac.new(OTP_SECRET.encode(), f"{email}:{code}".encode(), hashlib.sha256).hexdigest()
 
 
-def _prune_otp_store(now: float) -> None:
-    if len(_OTP_STORE) <= _OTP_STORE_MAX_SIZE:
-        return
-    expired = [k for k, v in _OTP_STORE.items() if now > float(v.get("exp", 0))]
-    for k in expired:
-        _OTP_STORE.pop(k, None)
-    if len(_OTP_STORE) > _OTP_STORE_MAX_SIZE:
-        oldest = sorted(_OTP_STORE.items(), key=lambda kv: float(kv[1].get("sent_at", 0)))
-        for k, _ in oldest[: len(_OTP_STORE) - _OTP_STORE_MAX_SIZE]:
-            _OTP_STORE.pop(k, None)
-
-
 @router.post("/send-otp")
 def send_gmail_otp(
     body: SendOtpReq,
@@ -332,21 +320,24 @@ def send_gmail_otp(
         return {"ok": False, "mode": "supabase_fallback", "message": "Use Supabase OTP fallback."}
 
     now = time.time()
-    existing = _OTP_STORE.get(clean_email)
+    existing = otp_get(clean_email)
     if existing and (now - float(existing.get("sent_at", 0))) < OTP_RESEND_COOLDOWN_SECONDS:
         raise HTTPException(
             status_code=429,
             detail="Please wait 60 seconds before requesting another code.",
         )
 
-    _prune_otp_store(now)
     code = f"{secrets.randbelow(900000) + 100000}"
-    _OTP_STORE[clean_email] = {
-        "hash": _hash_otp(clean_email, code),
-        "exp": now + OTP_TTL_SECONDS,
-        "sent_at": now,
-        "attempts": 0,
-    }
+    otp_set(
+        clean_email,
+        {
+            "hash": _hash_otp(clean_email, code),
+            "exp": now + OTP_TTL_SECONDS,
+            "sent_at": now,
+            "attempts": 0,
+        },
+        OTP_TTL_SECONDS,
+    )
     subject = f"Your GreenWatch Verification Code: {code}"
     text = (
         f"Hello {body.name or 'GreenWatch User'},\n\n"
@@ -355,8 +346,9 @@ def send_gmail_otp(
     )
     ok, detail = _send_email(clean_email, subject, text)
     if not ok:
+        otp_delete(clean_email)
         return {"ok": False, "mode": "supabase_fallback", "message": f"Email error ({detail}); using fallback."}
-    return {"ok": True, "mode": "smtp_sent", "message": f"6-digit OTP sent to {clean_email}."}
+    return {"ok": True, "mode": detail, "message": f"6-digit OTP sent to {clean_email}."}
 
 
 @router.post("/verify-otp")
@@ -368,20 +360,24 @@ def verify_gmail_otp(
         raise HTTPException(status_code=503, detail="OTP secret is not configured")
     clean_email = body.email.strip().lower()
     clean_code = body.code.strip()
-    record = _OTP_STORE.get(clean_email)
+    record = otp_get(clean_email)
     if not record:
         raise HTTPException(status_code=400, detail="No active OTP found. Request a new code.")
-    if time.time() > float(record["exp"]):
-        _OTP_STORE.pop(clean_email, None)
+
+    now = time.time()
+    remaining_ttl = int(float(record["exp"]) - now)
+    if remaining_ttl <= 0:
+        otp_delete(clean_email)
         raise HTTPException(status_code=400, detail="OTP expired. Request a new code.")
 
     record["attempts"] = int(record.get("attempts", 0)) + 1
     if record["attempts"] > 6:
-        _OTP_STORE.pop(clean_email, None)
+        otp_delete(clean_email)
         raise HTTPException(status_code=429, detail="Too many attempts. Request a new code.")
 
     if not hmac.compare_digest(_hash_otp(clean_email, clean_code), str(record["hash"])):
+        otp_set(clean_email, record, remaining_ttl)
         raise HTTPException(status_code=400, detail="Incorrect 6-digit code.")
 
-    _OTP_STORE.pop(clean_email, None)
+    otp_delete(clean_email)
     return {"ok": True, "verified": True}

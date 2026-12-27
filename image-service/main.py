@@ -7,6 +7,7 @@ from drone_engine import router as drone_router
 from gee_engine import router as gee_router
 from ops_engine import router as ops_router
 from org_engine import router as org_router
+from state_store import state_backend_status
 
 app = FastAPI(title="GreenWatch Verification, Drone CV & Satellite API")
 
@@ -32,16 +33,26 @@ app.include_router(org_router)
 
 @app.get("/health")
 def health():
+    if os.getenv("GMAIL_RELAY_URL", "").strip() and os.getenv("GMAIL_RELAY_SECRET", "").strip():
+        transport = "gmail_relay"
+    elif os.getenv("BREVO_API_KEY", "").strip():
+        transport = "brevo"
+    elif os.getenv("RESEND_API_KEY", "").strip():
+        transport = "resend"
+    elif os.getenv("SMTP_USER", "").strip() and (os.getenv("SMTP_APP_PASSWORD") or os.getenv("SMTP_PASSWORD")):
+        transport = "direct_smtp"
+    else:
+        transport = "unconfigured"
+
     return {
         "status": "ok",
+        "state_store": state_backend_status(),
         "species_engines": {
             "plantnet": bool(os.getenv("PLANTNET_API_KEY")),
             "gemini": bool(os.getenv("GEMINI_API_KEY")),
         },
-        "email_dispatch": bool(
-            (os.getenv("SMTP_USER") and (os.getenv("SMTP_APP_PASSWORD") or os.getenv("SMTP_PASSWORD")))
-            or os.getenv("GMAIL_RELAY_URL") or os.getenv("BREVO_API_KEY") or os.getenv("RESEND_API_KEY")
-        ),
+        "email_dispatch": transport != "unconfigured",
+        "email_transport": transport,
     }
 
 # --- Production Security Hardening (OWASP headers + disable public Swagger/OpenAPI) ---

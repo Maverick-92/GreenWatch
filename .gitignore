@@ -15,3 +15,6 @@ code_only.txt
 repo_snapshot.txt
 *.keystore
 .env
+.env.docker
+after_patch_proof.txt
+verify_after.ps1

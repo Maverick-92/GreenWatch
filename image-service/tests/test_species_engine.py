@@ -86,6 +86,8 @@ def test_genus_consensus_boosts_confidence(monkeypatch):
             "common_name": "Neem",
             "scientific_name": "Azadirachta indica",
             "score": 0.86,
+            "is_authentic_outdoor_sapling": True,
+            "contains_people": False,
         },
     )
     res = species_engine.identify_species(_make_sample_jpeg())
@@ -144,6 +146,8 @@ def test_gemini_handles_young_sapling_when_plantnet_low(monkeypatch):
             "common_name": "Peepal",
             "scientific_name": "Ficus religiosa",
             "score": 0.58,
+            "is_authentic_outdoor_sapling": True,
+            "contains_people": False,
         },
     )
     # Same genus hits consensus; test a different genus so Gemini fallback branch executes

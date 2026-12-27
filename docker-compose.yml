@@ -1,0 +1,78 @@
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: greenwatch-redis
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - 64mb
+      - --maxmemory-policy
+      - allkeys-lru
+    volumes:
+      - redis_data:/data
+    networks:
+      - gw_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  api:
+    build:
+      context: ./image-service
+      dockerfile: Dockerfile
+    container_name: greenwatch-api
+    restart: unless-stopped
+    env_file:
+      - path: ./.env.docker
+        required: false
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      PYTHONUNBUFFERED: "1"
+      HOME: /tmp
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - gw_net
+
+  # Optional local PostGIS mirror — only starts with: docker compose --profile local-db up
+  postgis:
+    image: postgis/postgis:16-3.4-alpine
+    container_name: greenwatch-postgis
+    profiles: ["local-db"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${LOCAL_PG_USER:-greenwatch}
+      POSTGRES_PASSWORD: ${LOCAL_PG_PASSWORD:-greenwatch_dev}
+      POSTGRES_DB: ${LOCAL_PG_DB:-greenwatch}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgis_data:/var/lib/postgresql/data
+    networks:
+      - gw_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${LOCAL_PG_USER:-greenwatch} -d ${LOCAL_PG_DB:-greenwatch}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+networks:
+  gw_net:
+    driver: bridge
+
+volumes:
+  redis_data:
+  postgis_data:

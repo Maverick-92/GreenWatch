@@ -1,13 +1,10 @@
 import os
-import time
-from collections import defaultdict, deque
-from typing import Any, Deque, Dict, Optional
+from typing import Any, Dict, Optional
 
 import requests
 from fastapi import Depends, Header, HTTPException, Request
 
-_RATE_BUCKETS: Dict[str, Deque[float]] = defaultdict(deque)
-_MAX_RATE_KEYS = 5000
+from state_store import rate_limit_hit
 
 
 def require_env(name: str) -> str:
@@ -26,18 +23,14 @@ def client_ip(request: Request) -> str:
 
 def rate_limit(scope: str, max_hits: int, window_sec: int):
     def _dep(request: Request) -> None:
-        now = time.time()
         ip = client_ip(request)
-        key = f"{scope}:{ip}"
-        if len(_RATE_BUCKETS) > _MAX_RATE_KEYS and key not in _RATE_BUCKETS:
-            _RATE_BUCKETS.clear()
-        bucket = _RATE_BUCKETS[key]
-        cutoff = now - window_sec
-        while bucket and bucket[0] < cutoff:
-            bucket.popleft()
-        if len(bucket) >= max_hits:
-            raise HTTPException(status_code=429, detail="Rate limit exceeded. Try again shortly.")
-        bucket.append(now)
+        allowed, retry_after = rate_limit_hit(scope, ip, max_hits, window_sec)
+        if not allowed:
+            raise HTTPException(
+                status_code=429,
+                detail="Rate limit exceeded. Try again shortly.",
+                headers={"Retry-After": str(retry_after)},
+            )
 
     return _dep
 
