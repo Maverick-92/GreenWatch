@@ -18,3 +18,5 @@ repo_snapshot.txt
 .env.docker
 after_patch_proof.txt
 verify_after.ps1
+*.apk
+keystore.properties
