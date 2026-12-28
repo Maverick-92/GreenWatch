@@ -20,3 +20,4 @@ after_patch_proof.txt
 verify_after.ps1
 *.apk
 keystore.properties
+.env.prod

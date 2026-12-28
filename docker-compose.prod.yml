@@ -1,0 +1,104 @@
+services:
+  postgis:
+    image: postgis/postgis:16-3.4-alpine
+    container_name: greenwatch-postgis
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-greenwatch}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.prod}
+      POSTGRES_DB: ${POSTGRES_DB:-greenwatch}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in .env.prod}
+    volumes:
+      - postgis_data:/var/lib/postgresql/data
+      - ./docker/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - gw_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-greenwatch} -d ${POSTGRES_DB:-greenwatch}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: greenwatch-redis
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - 64mb
+      - --maxmemory-policy
+      - allkeys-lru
+    volumes:
+      - redis_data:/data
+    networks:
+      - gw_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  api:
+    build:
+      context: ./image-service
+      dockerfile: Dockerfile
+    container_name: greenwatch-api
+    restart: unless-stopped
+    env_file:
+      - ./.env.prod
+    environment:
+      DATABASE_URL: postgresql://greenwatch_app:${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in .env.prod}@postgis:5432/${POSTGRES_DB:-greenwatch}
+      REDIS_URL: redis://redis:6379/0
+      MEDIA_DIR: /data/media
+      TRUST_PROXY_HEADERS: "true"
+      TRUSTED_PROXY_HOPS: "1"
+      PYTHONUNBUFFERED: "1"
+      HOME: /tmp
+    depends_on:
+      postgis:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - media_data:/data/media
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - gw_net
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: greenwatch-caddy
+    restart: unless-stopped
+    environment:
+      API_DOMAIN: ${API_DOMAIN:?Set API_DOMAIN (e.g. api.greenwatch.example.com or 1.2.3.4.sslip.io)}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - gw_net
+
+networks:
+  gw_net:
+    driver: bridge
+
+volumes:
+  postgis_data:
+  redis_data:
+  media_data:
+  caddy_data:
+  caddy_config:
