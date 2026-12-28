@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { Capacitor } from '@capacitor/core';
+import { Browser } from '@capacitor/browser';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { jsPDF } from 'jspdf';
@@ -31,6 +32,13 @@ interface KptaMeta {
   legalLever: string;
 }
 
+interface AuthorityContact {
+  id: string;
+  label: string;
+  role: string;
+  email: string;
+}
+
 interface SubmittedPacket {
   clientId: string;
   timestampIso: string;
@@ -46,6 +54,35 @@ interface SubmittedPacket {
   photoDataUrl: string | null;
   photoUrl: string | null;
 }
+
+const AUTHORITY_CONTACTS: AuthorityContact[] = [
+  {
+    id: 'bbmp_dcf',
+    label: 'BBMP Forest Cell (DCF / Tree Officer)',
+    role: 'Municipal tree-felling enforcement',
+    email: 'oreshinra22@gmail.com',
+  },
+  {
+    id: 'bbmp_comm',
+    label: 'BBMP Commissioner Office',
+    role: 'Civic escalation & OC / plan hold',
+    email: 'oreshinra22@gmail.com',
+  },
+  {
+    id: 'kfd_pccf',
+    label: 'Karnataka Forest Dept (PCCF)',
+    role: 'State KPTA / Forest Wing escalation',
+    email: 'oreshinra22@gmail.com',
+  },
+];
+
+const DEFAULT_AUTHORITIES_BY_CATEGORY: Record<ViolatorCategory, string[]> = {
+  private_builder: ['oreshinra22@gmail.com', 'oreshinra22@gmail.com'],
+  civic_contractor: ['oreshinra22@gmail.com', 'oreshinra22@gmail.com'],
+  civic_agency: ['oreshinra22@gmail.com', 'oreshinra22@gmail.com', 'oreshinra22@gmail.com'],
+  root_concretization: ['oreshinra22@gmail.com', 'oreshinra22@gmail.com'],
+  unknown: ['oreshinra22@gmail.com', 'oreshinra22@gmail.com'],
+};
 
 const KPTA_MATRIX: Record<ViolatorCategory, KptaMeta> = {
   private_builder: {
@@ -103,7 +140,38 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   });
 }
 
-async function exportForensicPdf(packet: SubmittedPacket): Promise<void> {
+async function copyTextBestEffort(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fallback below if Clipboard API is restricted
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function buildForensicPdf(packet: SubmittedPacket): {
+  doc: jsPDF;
+  filename: string;
+  refCode: string;
+  debtSaplings: number;
+  istTime: string;
+} {
   const meta = KPTA_MATRIX[packet.violatorCategory];
   const refCode = `GW-KPTA-${packet.clientId.slice(0, 8).toUpperCase()}`;
   const debtSaplings = packet.treeCount * 10;
@@ -125,7 +193,7 @@ async function exportForensicPdf(packet: SubmittedPacket): Promise<void> {
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(16);
-  doc.text('GREENWATCH — KPTA 1976 FORENSIC EVIDENCE PACKET', margin, 34);
+  doc.text('GREENWATCH - KPTA 1976 FORENSIC EVIDENCE PACKET', margin, 34);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.5);
   doc.text(
@@ -205,7 +273,51 @@ async function exportForensicPdf(packet: SubmittedPacket): Promise<void> {
     }
   }
 
-  const filename = `${refCode}.pdf`;
+  return { doc, filename: `${refCode}.pdf`, refCode, debtSaplings, istTime };
+}
+
+function buildComplaintDraft(packet: SubmittedPacket, recipientEmails: string[]) {
+  const meta = KPTA_MATRIX[packet.violatorCategory];
+  const refCode = `GW-KPTA-${packet.clientId.slice(0, 8).toUpperCase()}`;
+  const debtSaplings = packet.treeCount * 10;
+  const istTime = new Date(packet.timestampIso).toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    dateStyle: 'medium',
+    timeStyle: 'medium',
+  });
+  const mapsUrl = `https://maps.google.com/?q=${packet.lat.toFixed(6)},${packet.lng.toFixed(6)}`;
+
+  const subject = `KPTA 1976 Tree-Cutting Complaint [${refCode}] - ${packet.placeName} (${packet.treeCount} tree(s))`;
+  const bodyLines = [
+    'Respected Tree Officer / Concerned Authority,',
+    '',
+    'Please find attached the GreenWatch KPTA 1976 Forensic Evidence Dossier for a suspected illegal tree-felling / tree-damage incident:',
+    '',
+    `Reference ID: ${refCode}`,
+    `Timestamp: ${istTime} IST`,
+    `Location: ${packet.placeName}`,
+    `GPS (WGS84): ${packet.lat.toFixed(6)}, ${packet.lng.toFixed(6)}`,
+    `Map Pin: ${mapsUrl}`,
+    `Violator Category: ${meta.label}`,
+    `Permit Notice Posted On-Site: ${packet.permitNoticePosted ? 'YES (verify validity)' : 'NO'}`,
+    `Estimated Trees Affected: ${packet.treeCount} (1:10 Statutory Debt: ${debtSaplings} saplings)`,
+    `Observed Details: ${packet.description}`,
+    `Recommended Action: ${meta.legalLever}`,
+    ...(packet.sha256 ? [`Photo SHA-256 (EXIF-stripped): ${packet.sha256}`] : []),
+    ...(packet.photoUrl ? [`Evidence Photo URL: ${packet.photoUrl}`] : []),
+    '',
+    `Attached Dossier: ${refCode}.pdf (Zero Reporter PII).`,
+    'Kindly initiate site inspection and share the official docket/acknowledgement number.',
+  ];
+
+  const body = bodyLines.join('\n');
+  const to = recipientEmails.join(',');
+  const mailtoUrl = `mailto:${encodeURIComponent(to).replace(/%2C/gi, ',')}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  return { refCode, subject, body, to, mailtoUrl };
+}
+
+async function exportForensicPdf(packet: SubmittedPacket): Promise<void> {
+  const { doc, filename, refCode, debtSaplings } = buildForensicPdf(packet);
   if (Capacitor.isNativePlatform()) {
     const base64 = doc.output('datauristring').split(',')[1] || '';
     const saved = await Filesystem.writeFile({
@@ -215,7 +327,7 @@ async function exportForensicPdf(packet: SubmittedPacket): Promise<void> {
     });
     await Share.share({
       title: `GreenWatch KPTA Evidence (${refCode})`,
-      text: `KPTA 1976 Tree-Cutting Evidence Packet — ${packet.placeName} (${packet.treeCount} tree(s), 1:10 debt: ${debtSaplings} saplings).`,
+      text: `KPTA 1976 Tree-Cutting Evidence Packet \u2014 ${packet.placeName} (${packet.treeCount} tree(s), 1:10 debt: ${debtSaplings} saplings).`,
       url: saved.uri,
       dialogTitle: 'Share or Save Forensic Evidence PDF',
     });
@@ -240,6 +352,13 @@ export function CuttingAlert({ supabase }: { supabase: SupabaseClient }) {
   const [lastPacket, setLastPacket] = useState<SubmittedPacket | null>(null);
   const [msg, setMsg] = useState<{ type: 'ok' | 'err' | 'info'; text: string } | null>(null);
 
+  // Authority Forwarding Prompt State
+  const [showForwardModal, setShowForwardModal] = useState(false);
+  const [selectedEmails, setSelectedEmails] = useState<string[]>(DEFAULT_AUTHORITIES_BY_CATEGORY.private_builder);
+  const [customEmail, setCustomEmail] = useState('');
+  const [sendingAuthority, setSendingAuthority] = useState(false);
+  const [forwardNotice, setForwardNotice] = useState<{ type: 'ok' | 'err' | 'info'; text: string } | null>(null);
+
   useEffect(() => {
     if (!file) {
       setPreviewUrl(null);
@@ -253,6 +372,27 @@ export function CuttingAlert({ supabase }: { supabase: SupabaseClient }) {
   function clearPhoto() {
     setFile(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
+  }
+
+  function openForwardPrompt(packet: SubmittedPacket) {
+    setSelectedEmails([...DEFAULT_AUTHORITIES_BY_CATEGORY[packet.violatorCategory]]);
+    setCustomEmail('');
+    setForwardNotice(null);
+    setShowForwardModal(true);
+  }
+
+  function toggleRecipient(email: string) {
+    setSelectedEmails((prev) =>
+      prev.includes(email) ? prev.filter((item) => item !== email) : [...prev, email]
+    );
+  }
+
+  function getActiveRecipients(): string[] {
+    const extra = customEmail
+      .split(/[,;\s]+/)
+      .map((s) => s.trim())
+      .filter((s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s));
+    return Array.from(new Set([...selectedEmails, ...extra]));
   }
 
   async function grabGps() {
@@ -323,7 +463,7 @@ export function CuttingAlert({ supabase }: { supabase: SupabaseClient }) {
       });
       if (error) throw error;
 
-      setLastPacket({
+      const submitted: SubmittedPacket = {
         clientId,
         timestampIso: new Date().toISOString(),
         lat: coords.lat,
@@ -337,13 +477,15 @@ export function CuttingAlert({ supabase }: { supabase: SupabaseClient }) {
         sha256,
         photoDataUrl,
         photoUrl,
-      });
+      };
+      setLastPacket(submitted);
 
       clearPhoto();
       setDescription('');
       setTreeCount(1);
       setPermitNoticePosted(false);
-      setMsg({ type: 'ok', text: `${t(lang, 'cutting.success')} Forensic Evidence Packet is ready below.` });
+      setMsg({ type: 'ok', text: `${t(lang, 'cutting.success')} Forensic Evidence Packet is ready to forward.` });
+      openForwardPrompt(submitted);
     } catch (err) {
       setMsg({
         type: 'err',
@@ -369,6 +511,90 @@ export function CuttingAlert({ supabase }: { supabase: SupabaseClient }) {
     }
   }
 
+  async function handleSendToAuthorities() {
+    if (!lastPacket) return;
+    const recipients = getActiveRecipients();
+    if (recipients.length === 0) {
+      setForwardNotice({ type: 'err', text: 'Select at least one authority or enter a valid email address.' });
+      return;
+    }
+
+    setSendingAuthority(true);
+    setForwardNotice(null);
+    try {
+      const { doc, filename } = buildForensicPdf(lastPacket);
+      const draft = buildComplaintDraft(lastPacket, recipients);
+      const copied = await copyTextBestEffort(recipients.join(', '));
+
+      if (Capacitor.isNativePlatform()) {
+        const base64 = doc.output('datauristring').split(',')[1] || '';
+        const saved = await Filesystem.writeFile({
+          path: filename,
+          data: base64,
+          directory: Directory.Cache,
+        });
+        setForwardNotice({
+          type: 'ok',
+          text: copied
+            ? `Recipient emails copied (${recipients.join(', ')}). Pick Gmail/Email in the share sheet, paste in "To", and send with ${filename} attached.`
+            : `Opening share sheet with ${filename} attached. Send to: ${recipients.join(', ')}`,
+        });
+        await Share.share({
+          title: draft.subject,
+          text: `To: ${recipients.join(', ')}\n\n${draft.body}`,
+          url: saved.uri,
+          dialogTitle: 'Forward KPTA Evidence Dossier',
+        });
+      } else {
+        doc.save(filename);
+        window.location.href = draft.mailtoUrl;
+        setForwardNotice({
+          type: 'ok',
+          text: `Downloaded ${filename} and opened your email draft addressed to ${recipients.join(', ')}. Attach the PDF and click Send.`,
+        });
+      }
+    } catch (err) {
+      setForwardNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Could not launch authority dispatch.',
+      });
+    } finally {
+      setSendingAuthority(false);
+    }
+  }
+
+  function handleOpenMailtoFallback() {
+    if (!lastPacket) return;
+    const recipients = getActiveRecipients();
+    if (recipients.length === 0) {
+      setForwardNotice({ type: 'err', text: 'Select at least one authority email first.' });
+      return;
+    }
+    const draft = buildComplaintDraft(lastPacket, recipients);
+    window.location.href = draft.mailtoUrl;
+    setForwardNotice({
+      type: 'info',
+      text: `Opened email draft to ${recipients.join(', ')}. Remember to attach ${draft.refCode}.pdf.`,
+    });
+  }
+
+  async function handleOpenPortal(portalUrl: string, portalName: string) {
+    if (!lastPacket) return;
+    const draft = buildComplaintDraft(lastPacket, getActiveRecipients());
+    const copied = await copyTextBestEffort(`${draft.subject}\n\n${draft.body}`);
+    setForwardNotice({
+      type: 'info',
+      text: copied
+        ? `Complaint summary copied to clipboard. Opening ${portalName} — paste details and upload ${draft.refCode}.pdf.`
+        : `Opening ${portalName}...`,
+    });
+    if (Capacitor.isNativePlatform()) {
+      await Browser.open({ url: portalUrl });
+    } else {
+      window.open(portalUrl, '_blank', 'noopener,noreferrer');
+    }
+  }
+
   const activeMeta = KPTA_MATRIX[violatorCategory];
   const accuracyColor =
     coords?.accuracy == null
@@ -378,6 +604,8 @@ export function CuttingAlert({ supabase }: { supabase: SupabaseClient }) {
         : coords.accuracy <= 75
           ? '#b45309'
           : '#dc2626';
+
+  const modalRecipients = getActiveRecipients();
 
   return (
     <div className="gw-card">
@@ -408,7 +636,7 @@ export function CuttingAlert({ supabase }: { supabase: SupabaseClient }) {
           }}
         >
           <div style={{ fontWeight: 700, fontSize: 13.5, color: '#1b4332' }}>
-            KPTA Forensic Packet Ready — Ref: GW-KPTA-{lastPacket.clientId.slice(0, 8).toUpperCase()}
+            KPTA Forensic Packet Ready {'\u2014'} Ref: GW-KPTA-{lastPacket.clientId.slice(0, 8).toUpperCase()}
           </div>
           <div style={{ fontSize: 12, color: 'var(--ink-secondary)', lineHeight: 1.45 }}>
             <strong>Escalation Route:</strong> {KPTA_MATRIX[lastPacket.violatorCategory].escalateTo}
@@ -424,14 +652,23 @@ export function CuttingAlert({ supabase }: { supabase: SupabaseClient }) {
               </>
             )}
           </div>
-          <button
-            type="button"
-            className="gw-btn primary sm"
-            disabled={exportingPdf}
-            onClick={handleExportPdf}
-          >
-            {exportingPdf ? 'Generating PDF...' : 'Download / Share Forensic Evidence PDF (Zero PII)'}
-          </button>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            <button
+              type="button"
+              className="gw-btn primary sm"
+              onClick={() => openForwardPrompt(lastPacket)}
+            >
+              Forward to Concerned Authorities
+            </button>
+            <button
+              type="button"
+              className="gw-btn sm"
+              disabled={exportingPdf}
+              onClick={handleExportPdf}
+            >
+              {exportingPdf ? 'Generating PDF...' : 'Download / Share PDF Only'}
+            </button>
+          </div>
         </div>
       )}
 
@@ -613,6 +850,187 @@ export function CuttingAlert({ supabase }: { supabase: SupabaseClient }) {
           {busy ? t(lang, 'cutting.submitting') : t(lang, 'cutting.submit')}
         </button>
       </form>
+
+      {showForwardModal && lastPacket && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="gw-forward-authority-title"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 1200,
+            background: 'rgba(15, 23, 42, 0.62)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+          onClick={() => setShowForwardModal(false)}
+        >
+          <div
+            className="gw-card"
+            style={{
+              width: '100%',
+              maxWidth: 460,
+              maxHeight: '90vh',
+              overflowY: 'auto',
+              margin: 0,
+              boxShadow: '0 20px 50px rgba(0, 0, 0, 0.35)',
+              display: 'grid',
+              gap: 12,
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
+              <div>
+                <h3 id="gw-forward-authority-title" style={{ margin: 0, fontSize: 16, color: '#1b4332' }}>
+                  Forward this to concerned authorities?
+                </h3>
+                <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 3 }}>
+                  Ref: <strong>GW-KPTA-{lastPacket.clientId.slice(0, 8).toUpperCase()}</strong> {'\u2022'}{' '}
+                  {lastPacket.treeCount} tree(s) ({lastPacket.treeCount * 10} sapling debt)
+                </div>
+              </div>
+              <button
+                type="button"
+                className="gw-btn sm"
+                onClick={() => setShowForwardModal(false)}
+                aria-label="Close authority prompt"
+              >
+                Close
+              </button>
+            </div>
+
+            <div
+              style={{
+                padding: '9px 11px',
+                borderRadius: 10,
+                background: 'rgba(27, 67, 50, 0.06)',
+                border: '1px solid rgba(27, 67, 50, 0.2)',
+                fontSize: 12,
+                lineHeight: 1.45,
+                color: 'var(--ink-secondary)',
+              }}
+            >
+              <strong>Location:</strong> {lastPacket.placeName}
+              <br />
+              <strong>Recommended Route:</strong> {KPTA_MATRIX[lastPacket.violatorCategory].escalateTo}
+              <br />
+              <strong>Privacy:</strong> Reporter PII & camera EXIF are stripped from the PDF.
+            </div>
+
+            <div style={{ display: 'grid', gap: 7 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-primary)' }}>
+                Select Concerned Authorities (Email Recipients)
+              </div>
+              {AUTHORITY_CONTACTS.map((auth) => {
+                const checked = selectedEmails.includes(auth.email);
+                return (
+                  <label
+                    key={auth.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: 9,
+                      padding: '8px 10px',
+                      borderRadius: 9,
+                      cursor: 'pointer',
+                      border: checked ? '1.5px solid #1b4332' : '1px solid rgba(15, 23, 42, 0.14)',
+                      background: checked ? 'rgba(27, 67, 50, 0.07)' : 'transparent',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleRecipient(auth.email)}
+                      style={{ marginTop: 2 }}
+                    />
+                    <div style={{ fontSize: 12, lineHeight: 1.35 }}>
+                      <div style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>{auth.label}</div>
+                      <div style={{ color: 'var(--ink-tertiary)', fontSize: 11 }}>
+                        {auth.email} {'\u2022'} {auth.role}
+                      </div>
+                    </div>
+                  </label>
+                );
+              })}
+
+              <input
+                className="gw-input"
+                type="text"
+                placeholder="Optional: add local Ward / NGO email (comma-separated)"
+                value={customEmail}
+                onChange={(e) => setCustomEmail(e.target.value)}
+                style={{ fontSize: 12 }}
+              />
+            </div>
+
+            {forwardNotice && (
+              <div
+                className={`gw-alert ${forwardNotice.type === 'ok' ? 'ok' : forwardNotice.type === 'err' ? 'danger' : 'info'}`}
+                style={{ margin: 0, fontSize: 12 }}
+              >
+                {forwardNotice.text}
+              </div>
+            )}
+
+            <div style={{ display: 'grid', gap: 8 }}>
+              <button
+                type="button"
+                className="gw-btn primary"
+                disabled={sendingAuthority || modalRecipients.length === 0}
+                onClick={handleSendToAuthorities}
+                style={{ width: '100%' }}
+              >
+                {sendingAuthority
+                  ? 'Preparing Evidence PDF...'
+                  : `Send (${modalRecipients.length} ${modalRecipients.length === 1 ? 'Authority' : 'Authorities'})`}
+              </button>
+
+              {Capacitor.isNativePlatform() && (
+                <button
+                  type="button"
+                  className="gw-btn sm"
+                  disabled={modalRecipients.length === 0}
+                  onClick={handleOpenMailtoFallback}
+                  style={{ width: '100%' }}
+                >
+                  Open Pre-Filled Email Draft (mailto)
+                </button>
+              )}
+            </div>
+
+            <div style={{ borderTop: '1px solid rgba(15, 23, 42, 0.1)', paddingTop: 10, display: 'grid', gap: 7 }}>
+              <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--ink-secondary)' }}>
+                Official Portals & Urgent Helplines (Copies Summary Automatically)
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <button
+                  type="button"
+                  className="gw-btn sm"
+                  onClick={() => handleOpenPortal('https://ipgrs.karnataka.gov.in/', 'e-Janaspandana')}
+                >
+                  e-Janaspandana Portal
+                </button>
+                <button
+                  type="button"
+                  className="gw-btn sm"
+                  onClick={() => handleOpenPortal('https://kfd1926helpline.in/', 'KFD 1926 Helpline')}
+                >
+                  KFD 1926 Portal
+                </button>
+                <a className="gw-btn sm" href="tel:1533" style={{ textAlign: 'center', textDecoration: 'none' }}>
+                  Call 1533 (Civic)
+                </a>
+                <a className="gw-btn sm" href="tel:1926" style={{ textAlign: 'center', textDecoration: 'none' }}>
+                  Call 1926 (Forest)
+                </a>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
