@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from auth_engine import router as auth_router
 from cv_engine import router as cv_router
+from data_engine import router as data_router
 from db import close_pool, db_status
 from drone_engine import router as drone_router
 from gee_engine import router as gee_router
@@ -21,7 +22,7 @@ async def lifespan(_app: FastAPI):
     close_pool()
 
 
-app = FastAPI(title="GreenWatch Verification, Auth, Drone CV & Satellite API", lifespan=lifespan)
+app = FastAPI(title="GreenWatch Verification, Auth, Data, Drone CV & Satellite API", lifespan=lifespan)
 
 ALLOWED_ORIGINS = [
     o.strip() for o in os.getenv(
@@ -37,6 +38,7 @@ app.add_middleware(
 )
 
 app.include_router(auth_router)
+app.include_router(data_router)
 app.include_router(media_router)
 app.include_router(cv_router)
 app.include_router(drone_router)
@@ -93,7 +95,7 @@ class _SecurityHeadersMiddleware:
                 message["headers"] = headers
             await send(message)
 
-        await self.asgi_app(scope, receive, send)
+        await self.asgi_app(scope, receive, send_with_headers)
 
 
 app.add_middleware(_SecurityHeadersMiddleware)

@@ -37,3 +37,7 @@ GRANT ALL ON public.org_passkeys TO service_role;
 -- Prevent anon from reading raw PII tables directly (must use public_* views)
 REVOKE SELECT ON public.users, public.organizations, public.cutting_reports,
   public.org_student_roster, public.drive_notifications, public.followup_alerts FROM anon;
+
+-- Allow public map/capture views to resolve org_name & volunteer_name without granting anon direct table access
+ALTER VIEW public.drives_with_coords SET (security_invoker = false);
+ALTER VIEW public.trees_with_coords SET (security_invoker = false);
