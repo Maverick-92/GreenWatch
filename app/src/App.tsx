@@ -8,6 +8,17 @@ import { supabase } from './lib/supabaseClient';
 import { getPendingTotalCount, syncAllPending } from './lib/offlineSync';
 import Auth from './pages/Auth';
 import Capture from './pages/Capture';
+import { Capacitor } from '@capacitor/core';
+import { toast } from 'sonner';
+import DownloadAppModal from './components/DownloadAppModal';
+import VolunteerWebGate from './components/VolunteerWebGate';
+import WebLandingPage from './pages/WebLandingPage';
+import {
+  AnimatePresence,
+  DeleteCollapseItem,
+  SwipeActionRow,
+  ThemeWipeToggle,
+} from './components/motion';
 
 const LazyMapView = lazy(() => import('./pages/MapView').then((m) => ({ default: m.MapView })));
 const LazyCuttingAlert = lazy(() => import('./pages/CuttingAlert').then((m) => ({ default: m.CuttingAlert })));
@@ -364,9 +375,35 @@ export default function App() {
     };
   }, [session, runSync]);
 
+  const isWeb = !Capacitor.isNativePlatform();
+  const [downloadModalOpen, setDownloadModalOpen] = useState(false);
+  const [showWebLanding, setShowWebLanding] = useState(isWeb);
+
+  useEffect(() => {
+    if (syncNotice) toast.success(syncNotice);
+  }, [syncNotice]);
+
+  useEffect(() => {
+    if (!isWeb) return;
+    window.history.replaceState({ gwLanding: true, gwAuth: false }, '');
+    const onPopState = (e: PopStateEvent) => {
+      const st = e.state as { gwLanding?: boolean; gwAuth?: boolean } | null;
+      if (!st) {
+        setAuthModal(null);
+        setShowWebLanding(true);
+        return;
+      }
+      setAuthModal(st.gwAuth ? { mode: 'login', role: 'ngo_admin' } : null);
+      setShowWebLanding(Boolean(st.gwLanding));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [isWeb]);
+
   async function markNotifRead(id: number) {
     setDriveNotifs((prev) => prev.filter((n) => n.id !== id));
     await supabase.from('drive_notifications').update({ is_read: true }).eq('id', id);
+    toast('Notification dismissed');
   }
 
 
@@ -385,12 +422,41 @@ export default function App() {
         initialRole={authModal.role}
         onAuthSuccess={() => {
           supabase.auth.getSession().then(({ data }) => {
+            if (isWeb) {
+              window.history.replaceState({ gwLanding: false, gwAuth: false }, '');
+            }
             setSession(data.session);
             setAuthModal(null);
           });
         }}
-        onCancel={() => setAuthModal(null)}
+        onCancel={() => {
+          if (isWeb && (window.history.state as { gwAuth?: boolean } | null)?.gwAuth) {
+            window.history.back();
+          } else {
+            setAuthModal(null);
+          }
+        }}
       />
+    );
+  }
+
+  if (isWeb && !session && showWebLanding) {
+    return (
+      <>
+        <WebLandingPage
+          onOpenDownload={() => setDownloadModalOpen(true)}
+          onOpenAdminLogin={() => {
+            window.history.pushState({ gwLanding: true, gwAuth: true }, '');
+            setAuthModal({ mode: 'login', role: 'ngo_admin' });
+          }}
+          onEnterPublicPortal={(target) => {
+            window.history.pushState({ gwLanding: false, gwAuth: false }, '');
+            setShowWebLanding(false);
+            setTab(target);
+          }}
+        />
+        <DownloadAppModal open={downloadModalOpen} onClose={() => setDownloadModalOpen(false)} />
+      </>
     );
   }
 
@@ -415,6 +481,22 @@ export default function App() {
         defaultOrgOrUsn={profile.org_or_usn}
         onDone={(updated) => setProfile(updated)}
       />
+    );
+  }
+
+  if (isWeb && session && profileLoaded && appRole === 'volunteer') {
+    return (
+      <>
+        <VolunteerWebGate
+          userName={profile?.name || session.user.email}
+          onOpenDownloadModal={() => setDownloadModalOpen(true)}
+          onSignOut={() => {
+            void supabase.auth.signOut();
+            setShowWebLanding(true);
+          }}
+        />
+        <DownloadAppModal open={downloadModalOpen} onClose={() => setDownloadModalOpen(false)} />
+      </>
     );
   }
 
@@ -490,7 +572,13 @@ export default function App() {
               <button
                 type="button"
                 className="gw-btn ghost-dark full"
-                onClick={() => supabase.auth.signOut()}
+                onClick={() => {
+                  void supabase.auth.signOut();
+                  if (isWeb) {
+                    window.history.replaceState({ gwLanding: true, gwAuth: false }, '');
+                    setShowWebLanding(true);
+                  }
+                }}
               >
                 Sign Out
               </button>
@@ -560,6 +648,28 @@ export default function App() {
           </div>
 
           <div className="gw-header-actions">
+            <ThemeWipeToggle />
+            {isWeb && (
+              <button
+                type="button"
+                className="gw-btn sm secondary"
+                onClick={() => setDownloadModalOpen(true)}
+              >
+                Download App
+              </button>
+            )}
+            {isWeb && !session && (
+              <button
+                type="button"
+                className="gw-btn sm secondary"
+                onClick={() => {
+                  window.history.pushState({ gwLanding: true, gwAuth: false }, '');
+                  setShowWebLanding(true);
+                }}
+              >
+                Overview
+              </button>
+            )}
             <div style={{ display: 'inline-flex', gap: 4 }}>
               {(['en', 'kn'] as LangCode[]).map((code) => (
                 <button
@@ -603,7 +713,13 @@ export default function App() {
               <button
                 type="button"
                 className="gw-btn sm secondary"
-                onClick={() => supabase.auth.signOut()}
+                onClick={() => {
+                  void supabase.auth.signOut();
+                  if (isWeb) {
+                    window.history.replaceState({ gwLanding: true, gwAuth: false }, '');
+                    setShowWebLanding(true);
+                  }
+                }}
               >
                 Sign Out
               </button>
@@ -621,28 +737,38 @@ export default function App() {
           {/* Targeted Organization Drive Notifications (only for this volunteer's org & cohort) */}
           {session && driveNotifs.length > 0 && (
             <div style={{ display: 'grid', gap: 8, marginBottom: 14 }}>
-              {driveNotifs.map((n) => (
-                <div
-                  key={n.id}
-                  className="gw-alert ok"
-                  style={{
-                    margin: 0,
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: 10,
-                  }}
-                >
-                  <span style={{ fontSize: 13 }}>{n.message}</span>
-                  <button
-                    type="button"
-                    className="gw-btn sm secondary"
-                    onClick={() => void markNotifRead(n.id)}
-                  >
-                    Dismiss
-                  </button>
-                </div>
-              ))}
+              <AnimatePresence initial={false}>
+                {driveNotifs.map((n) => (
+                  <DeleteCollapseItem key={n.id}>
+                    <SwipeActionRow
+                      leftLabel="Mark Read"
+                      rightLabel="Dismiss"
+                      onSwipeRight={() => void markNotifRead(n.id)}
+                      onSwipeLeft={() => void markNotifRead(n.id)}
+                    >
+                      <div
+                        className="gw-alert ok"
+                        style={{
+                          margin: 0,
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: 10,
+                        }}
+                      >
+                        <span style={{ fontSize: 13 }}>{n.message}</span>
+                        <button
+                          type="button"
+                          className="gw-btn sm secondary"
+                          onClick={() => void markNotifRead(n.id)}
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    </SwipeActionRow>
+                  </DeleteCollapseItem>
+                ))}
+              </AnimatePresence>
             </div>
           )}
 
@@ -704,6 +830,10 @@ export default function App() {
         open={superAdminOpen}
         onClose={() => setSuperAdminOpen(false)}
         supabase={supabase}
+      />
+      <DownloadAppModal
+        open={downloadModalOpen}
+        onClose={() => setDownloadModalOpen(false)}
       />
     </div>
   );

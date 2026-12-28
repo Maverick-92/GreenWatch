@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 900" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="bg4" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#3c5e41"/>
+      <stop offset="50%" stop-color="#1f3825"/>
+      <stop offset="100%" stop-color="#0b1810"/>
+    </linearGradient>
+    <radialGradient id="amber4" cx="68%" cy="22%" r="48%">
+      <stop offset="0%" stop-color="#fde68a" stop-opacity="0.34"/>
+      <stop offset="55%" stop-color="#f59e0b" stop-opacity="0.1"/>
+      <stop offset="100%" stop-color="#0b1810" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="800" height="900" fill="url(#bg4)"/>
+  <rect width="800" height="900" fill="url(#amber4)"/>
+  <!-- Bengaluru avenue skyline silhouette -->
+  <path d="M0 610 L110 610 L110 540 L185 540 L185 610 L290 610 L290 520 L370 520 L370 610 L510 610 L510 555 L600 555 L600 610 L800 610 L800 900 L0 900 Z" fill="#112418"/>
+  <!-- Grand heritage rain-tree canopy arching across the boulevard -->
+  <path d="M398 760 C392 610 388 490 365 390 C320 330 230 300 130 280" stroke="#3c2b21" stroke-width="26" stroke-linecap="round" fill="none"/>
+  <path d="M398 540 C440 430 520 360 660 320" stroke="#3c2b21" stroke-width="20" stroke-linecap="round" fill="none"/>
+  <circle cx="220" cy="285" r="115" fill="#2d5a3b"/>
+  <circle cx="385" cy="240" r="138" fill="#3a724a"/>
+  <circle cx="565" cy="275" r="122" fill="#275034"/>
+  <circle cx="315" cy="205" r="88" fill="#52b788" opacity="0.55"/>
+  <circle cx="495" cy="225" r="82" fill="#74c69d" opacity="0.42"/>
+  <!-- Glowing citizen protection beacon -->
+  <circle cx="520" cy="460" r="64" fill="#fbbf24" opacity="0.14"/>
+  <circle cx="520" cy="460" r="34" fill="#fbbf24" opacity="0.26"/>
+  <path d="M520 426 C504 426 492 438 492 454 C492 476 520 502 520 502 C520 502 548 476 548 454 C548 438 536 426 520 426 Z" fill="#f59e0b"/>
+  <circle cx="520" cy="454" r="10" fill="#fffbeb"/>
+</svg>

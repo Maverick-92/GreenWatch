@@ -1,3 +1,4 @@
+import { LatticeLoader, StatusMark } from '../components/motion';
 import { type FormEvent, useEffect, useState } from 'react';
 import { supabase } from '../lib/supabaseClient';
 import { Capacitor } from '@capacitor/core';
@@ -322,11 +323,19 @@ export default function Auth({
             </div>
           </div>
 
-          {onCancel && (
-            <button type="button" className="gw-btn sm secondary" onClick={onCancel}>
-              {t(lang, 'auth.back')}
-            </button>
-          )}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {loading && (
+              <StatusMark
+                status="loading"
+                labels={{ loading: mode === 'signup' ? 'Creating...' : 'Signing in...' }}
+              />
+            )}
+            {onCancel && (
+              <button type="button" className="gw-btn sm secondary" onClick={onCancel}>
+                {t(lang, 'auth.back')}
+              </button>
+            )}
+          </div>
         </div>
 
         {mode === 'check_email' ? (
@@ -412,6 +421,11 @@ export default function Auth({
               </button>
             </div>
 
+            {loading && (
+              <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 14 }}>
+                <LatticeLoader label={mode === 'signup' ? 'Setting up account...' : 'Authenticating...'} />
+              </div>
+            )}
             <form onSubmit={handleSubmit}>
               {mode === 'signup' && (
                 <>

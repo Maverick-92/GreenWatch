@@ -13,14 +13,43 @@ if (typeof window !== 'undefined') {
   };
   window.addEventListener('error', (e) => showBootCrash('Runtime Error', e.error || e.message));
   window.addEventListener('unhandledrejection', (e) => showBootCrash('Unhandled Promise', e.reason));
+  window.addEventListener('vite:preloadError', (event) => {
+    event.preventDefault();
+    if (!sessionStorage.getItem('gw_chunk_reloaded')) {
+      sessionStorage.setItem('gw_chunk_reloaded', '1');
+      window.location.reload();
+    }
+  });
 }
-import { StrictMode } from 'react'
-import { createRoot } from 'react-dom/client'
-import './index.css'
-import App from './App.tsx'
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { MotionConfig } from 'motion/react';
+import { Toaster } from 'sonner';
+import './index.css';
+import App from './App.tsx';
+import { initTheme } from './lib/themeWipe';
+import { initWebPwa } from './lib/pwa';
+
+initTheme();
+initWebPwa();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <ErrorBoundary resetKey="root"><App /></ErrorBoundary>
+    <MotionConfig reducedMotion="user">
+      <ErrorBoundary resetKey="root">
+        <App />
+      </ErrorBoundary>
+      <Toaster
+        position="bottom-right"
+        richColors
+        closeButton
+        toastOptions={{
+          style: {
+            fontFamily: "'Inter', system-ui, sans-serif",
+            borderRadius: '14px',
+          },
+        }}
+      />
+    </MotionConfig>
   </StrictMode>,
-)
+);

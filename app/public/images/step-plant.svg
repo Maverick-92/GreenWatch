@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 900" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="bg1" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#2c6e49"/>
+      <stop offset="48%" stop-color="#14452f"/>
+      <stop offset="100%" stop-color="#071d13"/>
+    </linearGradient>
+    <radialGradient id="sun1" cx="72%" cy="18%" r="55%">
+      <stop offset="0%" stop-color="#d8f3dc" stop-opacity="0.55"/>
+      <stop offset="45%" stop-color="#74c69d" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#071d13" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="soil1" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#3d2c22"/>
+      <stop offset="100%" stop-color="#17100c"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="900" fill="url(#bg1)"/>
+  <rect width="800" height="900" fill="url(#sun1)"/>
+  <!-- Soft sunlit bokeh & forest background -->
+  <circle cx="590" cy="170" r="120" fill="#b7e4c7" opacity="0.12"/>
+  <circle cx="210" cy="240" r="88" fill="#95d5b2" opacity="0.09"/>
+  <circle cx="670" cy="340" r="64" fill="#d8f3dc" opacity="0.1"/>
+  <!-- Soft sunbeam rays -->
+  <polygon points="560,0 740,0 440,680 280,680" fill="#d8f3dc" opacity="0.06"/>
+  <polygon points="410,0 510,0 240,640 160,640" fill="#95d5b2" opacity="0.05"/>
+  <!-- Rolling earth mound -->
+  <path d="M0 640 Q220 570 430 618 T800 596 L800 900 L0 900 Z" fill="#0d2e1e"/>
+  <path d="M0 700 Q260 635 470 676 T800 664 L800 900 L0 900 Z" fill="url(#soil1)"/>
+  <!-- Freshly planted sapling -->
+  <path d="M402 680 C402 580 398 505 404 420" stroke="#74c69d" stroke-width="11" stroke-linecap="round" fill="none"/>
+  <path d="M402 548 C332 536 274 474 260 412 C328 416 382 464 402 548 Z" fill="#52b788"/>
+  <path d="M402 548 C346 502 308 462 272 422" stroke="#b7e4c7" stroke-width="3" fill="none" opacity="0.65"/>
+  <path d="M404 510 C474 494 544 434 558 364 C486 372 424 424 404 510 Z" fill="#74c69d"/>
+  <path d="M404 510 C464 462 510 422 548 374" stroke="#d8f3dc" stroke-width="3" fill="none" opacity="0.7"/>
+  <path d="M404 436 C362 396 348 338 370 296 C410 326 420 382 404 436 Z" fill="#95d5b2"/>
+  <path d="M405 436 C446 398 462 346 444 306 C408 332 396 384 405 436 Z" fill="#b7e4c7"/>
+  <!-- Dewdrops -->
+  <circle cx="326" cy="466" r="5" fill="#e9fff0" opacity="0.85"/>
+  <circle cx="496" cy="424" r="6" fill="#e9fff0" opacity="0.8"/>
+</svg>

@@ -56,6 +56,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       JWT_SECRET: ${JWT_SECRET:-dev-only-jwt-secret-change-in-prod-32bytes}
       MEDIA_DIR: /data/media
+      WEB_DIST_DIR: /app/web_dist
       PYTHONUNBUFFERED: "1"
       HOME: /tmp
     ports:
@@ -67,6 +68,7 @@ services:
         condition: service_healthy
     volumes:
       - media_data:/data/media
+      - ./app/dist:/app/web_dist:ro
     read_only: true
     tmpfs:
       - /tmp

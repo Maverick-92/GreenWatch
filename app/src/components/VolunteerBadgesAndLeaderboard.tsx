@@ -1,3 +1,4 @@
+import { LineSidebar, OdometerNumber } from './motion';
 import { useEffect, useMemo, useState } from 'react';
 import type { SupabaseClient } from '../lib/supabaseClient';
 import { t, useLang } from '../lib/i18n';
@@ -88,6 +89,7 @@ export function VolunteerBadgesAndLeaderboard({
     survivalChecks: 0,
   });
   const [filter, setFilter] = useState<'all' | 'unlocked' | 'locked'>('all');
+  const [category, setCategory] = useState<'All' | BadgeDef['category']>('All');
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -153,9 +155,11 @@ export function VolunteerBadgesAndLeaderboard({
 
   const unlockedCount = enriched.filter((b) => b.earned).length;
   const latestEarned = [...enriched].reverse().find((b) => b.earned) || null;
-  const visibleBadges = enriched.filter((b) =>
-    filter === 'unlocked' ? b.earned : filter === 'locked' ? !b.earned : true
-  );
+  const visibleBadges = enriched.filter((b) => {
+    const matchStatus = filter === 'unlocked' ? b.earned : filter === 'locked' ? !b.earned : true;
+    const matchCat = category === 'All' || b.category === category;
+    return matchStatus && matchCat;
+  });
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
@@ -167,7 +171,7 @@ export function VolunteerBadgesAndLeaderboard({
               {unlockedCount} / {ALL_BADGES.length} {t(lang, 'badges.unlocked_of')} · {stats.totalPlanted} {t(lang, 'badges.logged_word')} · {stats.uniqueSpecies} species
             </p>
           </div>
-          <span className="gw-badge ok">{unlockedCount} / {ALL_BADGES.length}</span>
+          <span className="gw-badge ok"><OdometerNumber value={unlockedCount} suffix={` / ${ALL_BADGES.length}`} /></span>
         </div>
 
         {latestEarned && (
@@ -176,16 +180,30 @@ export function VolunteerBadgesAndLeaderboard({
           </div>
         )}
 
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
-          <button type="button" className={`gw-btn sm ${filter === 'all' ? 'primary' : ''}`} onClick={() => setFilter('all')}>
-            {t(lang, 'badges.filter_all')} ({ALL_BADGES.length})
-          </button>
-          <button type="button" className={`gw-btn sm ${filter === 'unlocked' ? 'primary' : ''}`} onClick={() => setFilter('unlocked')}>
-            {t(lang, 'badges.filter_unlocked')} ({unlockedCount})
-          </button>
-          <button type="button" className={`gw-btn sm ${filter === 'locked' ? 'primary' : ''}`} onClick={() => setFilter('locked')}>
-            {t(lang, 'badges.filter_locked')} ({ALL_BADGES.length - unlockedCount})
-          </button>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 14, marginBottom: 14 }}>
+          <LineSidebar
+            layoutId="badges-status-sidebar"
+            activeId={filter}
+            onSelect={(id) => setFilter(id as 'all' | 'unlocked' | 'locked')}
+            items={[
+              { id: 'all', label: t(lang, 'badges.filter_all'), badge: String(ALL_BADGES.length) },
+              { id: 'unlocked', label: t(lang, 'badges.filter_unlocked'), badge: String(unlockedCount) },
+              { id: 'locked', label: t(lang, 'badges.filter_locked'), badge: String(ALL_BADGES.length - unlockedCount) },
+            ]}
+          />
+          <LineSidebar
+            layoutId="badges-category-sidebar"
+            activeId={category}
+            onSelect={(id) => setCategory(id as 'All' | BadgeDef['category'])}
+            items={[
+              { id: 'All', label: 'All Categories' },
+              { id: 'Planting', label: 'Planting' },
+              { id: 'Quality', label: 'Quality' },
+              { id: 'Species', label: 'Species' },
+              { id: 'Care', label: 'Care' },
+              { id: 'Drives', label: 'Drives' },
+            ]}
+          />
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(112px, 1fr))', gap: 10 }}>

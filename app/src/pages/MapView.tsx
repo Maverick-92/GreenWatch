@@ -86,9 +86,9 @@ export function MapView({ supabase }: { supabase: SupabaseClient }) {
 
     // Default centered on RNSIT Bengaluru
     const map = L.map(mapElRef.current, { zoomControl: true }).setView([12.9022, 77.5186], 15);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
       maxZoom: 20,
-      attribution: '© OpenStreetMap contributors',
+      attribution: '© OpenStreetMap & CARTO',
     }).addTo(map);
     mapRef.current = map;
 

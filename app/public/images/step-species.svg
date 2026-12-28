@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 900" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="bg2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1b5e3c"/>
+      <stop offset="52%" stop-color="#0f3d28"/>
+      <stop offset="100%" stop-color="#061911"/>
+    </linearGradient>
+    <linearGradient id="leafA" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#95d5b2"/>
+      <stop offset="55%" stop-color="#40916c"/>
+      <stop offset="100%" stop-color="#1b4332"/>
+    </linearGradient>
+    <linearGradient id="leafB" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#b7e4c7"/>
+      <stop offset="60%" stop-color="#2d6a4f"/>
+      <stop offset="100%" stop-color="#0f2e20"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="900" fill="url(#bg2)"/>
+  <!-- Background silhouettes of native leaves -->
+  <path d="M-40 260 C120 120 290 150 380 340 C220 420 50 400 -40 260 Z" fill="#14452f" opacity="0.8"/>
+  <path d="M840 160 C680 90 510 150 460 330 C610 400 760 330 840 160 Z" fill="#184e35" opacity="0.75"/>
+  <!-- Foreground macro botanical branch -->
+  <path d="M160 880 C240 650 370 430 580 120" stroke="#74c69d" stroke-width="8" stroke-linecap="round" fill="none" opacity="0.8"/>
+  <!-- Large hero leaf 1 -->
+  <path d="M370 460 C230 390 160 250 220 140 C350 180 430 310 370 460 Z" fill="url(#leafA)"/>
+  <path d="M368 452 C320 350 278 258 228 158" stroke="#d8f3dc" stroke-width="3.5" fill="none" opacity="0.75"/>
+  <path d="M332 372 L262 332 M310 322 L240 278 M288 272 L226 226" stroke="#d8f3dc" stroke-width="2" opacity="0.5"/>
+  <!-- Large hero leaf 2 -->
+  <path d="M440 355 C575 310 680 385 690 510 C555 540 455 470 440 355 Z" fill="url(#leafB)"/>
+  <path d="M448 362 C530 405 604 452 676 500" stroke="#d8f3dc" stroke-width="3.5" fill="none" opacity="0.7"/>
+  <path d="M518 398 L576 364 M568 430 L632 406 M614 460 L664 446" stroke="#d8f3dc" stroke-width="2" opacity="0.45"/>
+  <!-- Lower leaf -->
+  <path d="M310 568 C170 564 96 646 118 748 C236 756 322 680 310 568 Z" fill="url(#leafB)" opacity="0.9"/>
+  <circle cx="290" cy="248" r="8" fill="#ecfdf5" opacity="0.8"/>
+  <circle cx="578" cy="434" r="6" fill="#ecfdf5" opacity="0.7"/>
+</svg>

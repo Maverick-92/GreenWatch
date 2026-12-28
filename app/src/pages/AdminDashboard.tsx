@@ -1,3 +1,5 @@
+import { toast } from 'sonner';
+import { AnimatePresence, DeleteCollapseItem, OdometerNumber, SwipeActionRow } from '../components/motion';
 import type { RestorationSeed } from './CreateDrive';
 import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '../lib/supabaseClient';
@@ -442,6 +444,7 @@ export function AdminDashboard({
     } else {
       setQueue((prev) => prev.filter((item) => item.id !== row.id));
       setVerifiedTotal((c) => c + 1);
+      toast.success('Sapling approved', { description: row.species || ('Tree #' + row.id) });
     }
     setBusyId(null);
   }
@@ -456,6 +459,7 @@ export function AdminDashboard({
       return;
     }
     setQueue((prev) => prev.filter((item) => item.id !== row.id));
+    toast('Entry revoked & removed', { description: row.species || ('Tree #' + row.id) });
     setBusyId(null);
   }
 
@@ -859,11 +863,11 @@ export function AdminDashboard({
           <div>
             <h3 className="gw-card-title">{t(lang, 'admin.review_queue')}</h3>
             <p className="gw-card-sub" style={{ marginTop: 2 }}>
-              {queue.length} {t(lang, 'admin.in_queue')} {'\u00b7'} {verifiedTotal} verified
+              {queue.length} {t(lang, 'admin.in_queue')} {'\u00b7'} {verifiedTotal} verified {'\u00b7'} Swipe right to approve, left to revoke
             </p>
           </div>
           <span className={`gw-badge ${queue.length > 0 ? 'warn' : 'ok'}`}>
-            {queue.length} {t(lang, 'admin.pending_suffix')}
+            <OdometerNumber value={queue.length} suffix={` ${t(lang, 'admin.pending_suffix')}`} />
           </span>
         </div>
 
@@ -873,76 +877,91 @@ export function AdminDashboard({
           </p>
         ) : (
           <div style={{ display: 'grid', gap: 14 }}>
-            {queue.map((row) => (
-              <div
-                key={String(row.id)}
-                style={{
-                  border: '1px solid var(--border)',
-                  borderRadius: 12,
-                  overflow: 'hidden',
-                  background: '#ffffff',
-                }}
-              >
-                {row.photo_url && (
-                  <div
-                    onClick={() => setZoomPhoto(row.photo_url)}
-                    style={{ position: 'relative', cursor: 'zoom-in', background: '#0f1f18' }}
+            <AnimatePresence initial={false}>
+              {queue.map((row) => (
+                <DeleteCollapseItem key={String(row.id)}>
+                  <SwipeActionRow
+                    leftLabel="Approve"
+                    rightLabel="Revoke"
+                    threshold={110}
+                    onSwipeRight={() => {
+                      if (busyId !== row.id) void handleApprove(row);
+                    }}
+                    onSwipeLeft={() => {
+                      if (busyId !== row.id) void handleRevoke(row);
+                    }}
                   >
-                    <img
-                      src={row.photo_url}
-                      alt={row.species || 'Flagged sapling'}
-                      style={{ width: '100%', maxHeight: 240, objectFit: 'cover', display: 'block' }}
-                    />
-                    <span
+                    <div
                       style={{
-                        position: 'absolute',
-                        bottom: 8,
-                        right: 8,
-                        background: 'rgba(0,0,0,0.65)',
-                        color: '#ffffff',
-                        fontSize: 11,
-                        padding: '3px 8px',
-                        borderRadius: 999,
+                        border: '1px solid var(--gw-border, var(--border))',
+                        borderRadius: 14,
+                        overflow: 'hidden',
+                        background: 'var(--gw-surface-elevated)',
                       }}
                     >
-                      {t(lang, 'admin.tap_inspect')}
-                    </span>
-                  </div>
-                )}
+                      {row.photo_url && (
+                        <div
+                          onClick={() => setZoomPhoto(row.photo_url)}
+                          style={{ position: 'relative', cursor: 'zoom-in', background: '#0f1f18' }}
+                        >
+                          <img
+                            src={row.photo_url}
+                            alt={row.species || 'Flagged sapling'}
+                            style={{ width: '100%', maxHeight: 240, objectFit: 'cover', display: 'block' }}
+                          />
+                          <span
+                            style={{
+                              position: 'absolute',
+                              bottom: 8,
+                              right: 8,
+                              background: 'rgba(0,0,0,0.65)',
+                              color: '#ffffff',
+                              fontSize: 11,
+                              padding: '3px 8px',
+                              borderRadius: 999,
+                            }}
+                          >
+                            {t(lang, 'admin.tap_inspect')}
+                          </span>
+                        </div>
+                      )}
 
-                <div style={{ padding: 12, display: 'grid', gap: 10 }}>
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: 14.5 }}>
-                      {row.species || 'Unidentified Sapling'}
-                    </div>
-                    <div style={{ fontSize: 12, color: 'var(--ink-tertiary)', marginTop: 2 }}>
-                      {reviewReason(row)}
-                      {row.blur_score !== null ? ` \u00b7 Sharpness ${row.blur_score}` : ''}
-                    </div>
-                  </div>
+                      <div style={{ padding: 12, display: 'grid', gap: 10 }}>
+                        <div>
+                          <div style={{ fontWeight: 700, fontSize: 14.5 }}>
+                            {row.species || 'Unidentified Sapling'}
+                          </div>
+                          <div style={{ fontSize: 12, color: 'var(--gw-ink-muted, var(--ink-tertiary))', marginTop: 2 }}>
+                            {reviewReason(row)}
+                            {row.blur_score !== null ? ` \u00b7 Sharpness ${row.blur_score}` : ''}
+                          </div>
+                        </div>
 
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                    <button
-                      type="button"
-                      disabled={busyId === row.id}
-                      className="gw-btn primary sm"
-                      onClick={() => void handleApprove(row)}
-                    >
-                      {busyId === row.id ? '...' : t(lang, 'admin.approve')}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyId === row.id}
-                      className="gw-btn sm"
-                      style={{ borderColor: '#fca5a5', color: '#b91c1c' }}
-                      onClick={() => void handleRevoke(row)}
-                    >
-                      {busyId === row.id ? '...' : t(lang, 'admin.revoke')}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ))}
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                          <button
+                            type="button"
+                            disabled={busyId === row.id}
+                            className="gw-btn primary sm"
+                            onClick={() => void handleApprove(row)}
+                          >
+                            {busyId === row.id ? '...' : t(lang, 'admin.approve')}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyId === row.id}
+                            className="gw-btn sm"
+                            style={{ borderColor: '#fca5a5', color: '#b91c1c' }}
+                            onClick={() => void handleRevoke(row)}
+                          >
+                            {busyId === row.id ? '...' : t(lang, 'admin.revoke')}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </SwipeActionRow>
+                </DeleteCollapseItem>
+              ))}
+            </AnimatePresence>
           </div>
         )}
       </div>

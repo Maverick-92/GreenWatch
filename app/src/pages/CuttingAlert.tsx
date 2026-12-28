@@ -1,3 +1,4 @@
+import { LatticeLoader, StatusMark } from '../components/motion';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import type { SupabaseClient } from '../lib/supabaseClient';
 import { Capacitor } from '@capacitor/core';
@@ -609,10 +610,25 @@ export function CuttingAlert({ supabase }: { supabase: SupabaseClient }) {
 
   return (
     <div className="gw-card">
-      <h2 className="gw-card-title">{t(lang, 'cutting.heading')}</h2>
-      <p className="gw-card-sub" style={{ marginTop: 4, marginBottom: 16 }}>
-        {t(lang, 'cutting.sub')}
-      </p>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
+        <div>
+          <h2 className="gw-card-title">{t(lang, 'cutting.heading')}</h2>
+          <p className="gw-card-sub" style={{ marginTop: 4, marginBottom: 16 }}>
+            {t(lang, 'cutting.sub')}
+          </p>
+        </div>
+        {(busy || lastPacket || msg?.type === 'err') && (
+          <StatusMark
+            status={busy ? 'loading' : msg?.type === 'err' ? 'error' : 'success'}
+            labels={{ loading: 'Uploading...', success: 'Report Logged', error: 'Upload Failed' }}
+          />
+        )}
+      </div>
+      {busy && (
+        <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 14 }}>
+          <LatticeLoader label="Securing photo & logging alert..." />
+        </div>
+      )}
 
       {msg && (
         <div

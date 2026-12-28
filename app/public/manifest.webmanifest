@@ -1,0 +1,19 @@
+{
+  "name": "GreenWatch — Bengaluru Urban Greenery",
+  "short_name": "GreenWatch",
+  "description": "GPS-verified plantation tracking, survival audits, Sentinel-2 canopy monitoring, and KPTA tree-cutting alerts for Bengaluru.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f6f5f0",
+  "theme_color": "#143627",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

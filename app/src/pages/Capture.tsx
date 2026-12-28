@@ -1,3 +1,4 @@
+import { LatticeLoader, StatusMark } from '../components/motion';
 import { t, useLang } from '../lib/i18n';
 import { type ChangeEvent, type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import exifr from 'exifr';
@@ -470,7 +471,7 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
         {!busy && feedback && <div className={`gw-alert ${feedback.type}`}>{feedback.text}</div>}
       </div>
 
-      {/* 3D Thinking Loader shown ONLY while verifying */}
+      {/* Lattice Thinking Loader shown ONLY while verifying */}
       {busy && (
         <div
           className="gw-card"
@@ -479,41 +480,13 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
             flexDirection: 'column',
             alignItems: 'center',
             justifyContent: 'center',
-            padding: '40px 20px',
+            gap: 12,
+            padding: '34px 20px',
             textAlign: 'center',
-            background: 'linear-gradient(145deg, #f4fbf7 0%, #e7f5ee 100%)',
           }}
         >
-          <div style={{ position: 'relative', width: 70, height: 70, display: 'grid', placeItems: 'center', marginBottom: 14 }}>
-            <div
-              style={{
-                position: 'absolute',
-                inset: 6,
-                borderRadius: '50%',
-                background: 'radial-gradient(circle, rgba(82,183,136,0.44) 0%, rgba(27,67,50,0) 72%)',
-                animation: 'gwGlowPulse 1.8s ease-in-out infinite',
-              }}
-            />
-            <svg
-              width="54"
-              height="54"
-              viewBox="0 0 64 64"
-              fill="none"
-              style={{ animation: 'gwOrbitSpin 2.5s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite' }}
-            >
-              <g stroke="#1b4332" strokeWidth="4.2" strokeLinecap="round">
-                <line x1="32" y1="7" x2="32" y2="57" />
-                <line x1="7" y1="32" x2="57" y2="32" />
-                <line x1="14.3" y1="14.3" x2="49.7" y2="49.7" stroke="#2d6a4f" />
-                <line x1="49.7" y1="14.3" x2="14.3" y2="49.7" stroke="#40916c" />
-              </g>
-              <circle cx="32" cy="32" r="6" fill="#52b788" />
-            </svg>
-          </div>
-          <div style={{ fontSize: 16.5, fontWeight: 700, color: '#1b4332', letterSpacing: 0.2, animation: 'gwTextShimmer 1.6s ease-in-out infinite' }}>
-            {t(lang, 'capture.thinking_title')}
-          </div>
-          <div style={{ fontSize: 12.5, color: 'var(--ink-tertiary)', marginTop: 4 }}>
+          <LatticeLoader label={t(lang, 'capture.thinking_title')} showTimer />
+          <div style={{ fontSize: 12.5, color: 'var(--ink-tertiary)' }}>
             {t(lang, 'capture.thinking_sub')}
           </div>
         </div>
@@ -524,7 +497,12 @@ export default function Capture({ userId, onQueueChange }: CaptureProps) {
         <div className="gw-card">
           <div className="gw-card-head" style={{ marginBottom: 12 }}>
             <h3 className="gw-card-title">{t(lang, 'capture.telemetry_title')}</h3>
-            {statusBadge && <span className={`gw-badge ${statusBadge.cls}`}>{statusBadge.label}</span>}
+            {statusBadge && (
+              <StatusMark
+                status={lastCv.verification_status === 'rejected' || lastCv.is_blurry || lastCv.is_plant === false ? 'error' : 'success'}
+                labels={{ success: statusBadge.label, error: statusBadge.label }}
+              />
+            )}
           </div>
 
           <div className="gw-telemetry">

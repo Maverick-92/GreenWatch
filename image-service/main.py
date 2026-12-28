@@ -106,3 +106,51 @@ app.router.routes = [
     r for r in app.router.routes
     if getattr(r, "path", None) not in {"/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"}
 ]
+
+# --- Self-Hosted Companion Website & Android App Links (active when WEB_DIST_DIR is mounted) ---
+_WEB_DIST_ENV = os.getenv("WEB_DIST_DIR", "").strip()
+if _WEB_DIST_ENV:
+    from pathlib import Path as _WebPath
+    from fastapi import HTTPException as _WebHTTPException
+    from fastapi.responses import FileResponse as _WebFileResponse
+
+    _WEB_ROOT = _WebPath(_WEB_DIST_ENV).resolve()
+    _RESERVED_PREFIXES = ("auth", "data", "media", "cv", "drone", "gee", "ops", "org", "health")
+    _STATIC_EXTS = {
+        ".js", ".mjs", ".css", ".map", ".svg", ".png", ".jpg", ".jpeg", ".webp",
+        ".ico", ".json", ".webmanifest", ".woff", ".woff2", ".txt", ".xml",
+    }
+
+    if (_WEB_ROOT / "index.html").is_file():
+        @app.get("/{full_path:path}", include_in_schema=False)
+        def _serve_web_spa(full_path: str):
+            clean = full_path.lstrip("/")
+            first_seg = clean.split("/", 1)[0] if clean else ""
+            if first_seg in _RESERVED_PREFIXES:
+                raise _WebHTTPException(status_code=404, detail="Not found")
+
+            if clean:
+                candidate = (_WEB_ROOT / clean).resolve()
+                try:
+                    candidate.relative_to(_WEB_ROOT)
+                except ValueError:
+                    raise _WebHTTPException(status_code=404, detail="Not found")
+                if candidate.is_file():
+                    media_type = "application/json" if candidate.name == "assetlinks.json" else None
+                    headers = (
+                        {"Cache-Control": "no-cache, no-store, must-revalidate"}
+                        if candidate.name in {"index.html", "sw.js", "manifest.webmanifest"}
+                        else {"Cache-Control": "public, max-age=31536000, immutable"}
+                        if first_seg == "assets"
+                        else None
+                    )
+                    return _WebFileResponse(candidate, media_type=media_type, headers=headers)
+
+                # Never serve index.html for missing JS/CSS/image assets
+                if first_seg == "assets" or _WebPath(clean).suffix.lower() in _STATIC_EXTS:
+                    raise _WebHTTPException(status_code=404, detail="Asset not found")
+
+            return _WebFileResponse(
+                _WEB_ROOT / "index.html",
+                headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+            )

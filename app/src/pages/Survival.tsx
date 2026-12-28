@@ -1,3 +1,4 @@
+import { LatticeLoader, StatusMark } from '../components/motion';
 import { type ChangeEvent, type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { compressPhoto } from '../lib/imageCompress';
 import { materializeFileInRam } from '../lib/fileMemory';
@@ -212,13 +213,22 @@ export default function Survival({ userId, onQueueChange }: SurvivalProps) {
                   ? t(lang, 'survival.record_alive')
                   : t(lang, 'survival.record_dead')}
             </button>
+            {busy && (
+              <div style={{ marginTop: 12, display: 'flex', justifyContent: 'center' }}>
+                <LatticeLoader label={t(lang, 'survival.verifying')} />
+              </div>
+            )}
           </form>
         </div>
       )}
 
       {feedback && (
-        <div className={`gw-alert ${feedback.type}`} style={{ marginTop: 0, marginBottom: 16 }}>
-          {feedback.text}
+        <div className={`gw-alert ${feedback.type}`} style={{ marginTop: 0, marginBottom: 16, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+          <span>{feedback.text}</span>
+          <StatusMark
+            status={feedback.type === 'danger' ? 'error' : feedback.type === 'ok' ? 'success' : 'idle'}
+            labels={{ success: 'Logged', error: 'Check Photo', idle: 'Queued' }}
+          />
         </div>
       )}
 
