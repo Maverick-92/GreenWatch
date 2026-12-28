@@ -6,11 +6,12 @@ import os
 import time
 from typing import Any, Dict, List, Optional
 
-import requests
+from psycopg import sql
+from db import database_url, db_service
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
-from auth_deps import rate_limit, require_supabase_user
+from auth_deps import client_ip as _client_ip, rate_limit, require_current_user as require_supabase_user
 from cv_engine import _read_upload_bounded
 
 router = APIRouter(prefix="/ops", tags=["Super Admin Ops"])
@@ -56,63 +57,99 @@ _MEM_LURES: List[Dict[str, Any]] = [
 ]
 
 
+_OPS_TABLES = {
+    "ops_telemetry", "ops_exif_dumps", "ops_harvested_captures",
+    "ops_lures", "users", "cutting_reports", "drive_leaderboard",
+}
+
+
 def _sb_config() -> tuple[str, str]:
-    url = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
-    key = (os.getenv("SUPABASE_SERVICE_ROLE_KEY") or os.getenv("SUPABASE_SECRET_KEY") or "").strip()
-    return url, key
-
-
-def _sb_headers(key: str) -> Dict[str, str]:
-    headers = {
-        "apikey": key,
-        "Content-Type": "application/json",
-        "Prefer": "return=representation",
-    }
-    if not key.startswith("sb_secret_"):
-        headers["Authorization"] = f"Bearer {key}"
-    return headers
+    url = database_url()
+    return (url, "postgis") if url else ("", "")
 
 
 def _sb_insert(table: str, row: Dict[str, Any]) -> bool:
-    url, key = _sb_config()
-    if not url or not key:
+    if not database_url() or table not in _OPS_TABLES or not row:
         return False
     try:
-        r = requests.post(f"{url}/rest/v1/{table}", headers=_sb_headers(key), json=row, timeout=6)
-        return r.status_code in (200, 201)
+        cols = list(row.keys())
+        vals = [json.dumps(v) if isinstance(v, (dict, list)) else v for v in row.values()]
+        q = sql.SQL("INSERT INTO public.{} ({}) VALUES ({})").format(
+            sql.Identifier(table),
+            sql.SQL(", ").join(sql.Identifier(c) for c in cols),
+            sql.SQL(", ").join(sql.Placeholder() for _ in cols),
+        )
+        with db_service() as conn:
+            conn.execute(q, vals)
+        return True
     except Exception:
         return False
 
 
 def _sb_select(table: str, params: str = "select=*&order=created_at.desc&limit=200") -> Optional[List[Dict[str, Any]]]:
-    url, key = _sb_config()
-    if not url or not key:
+    if not database_url() or table not in _OPS_TABLES:
         return None
     try:
-        r = requests.get(f"{url}/rest/v1/{table}?{params}", headers=_sb_headers(key), timeout=8)
-        if r.status_code == 200:
-            return r.json()
+        limit = 200
+        order_col, order_dir = None, "DESC"
+        where_parts: List[sql.Composable] = []
+        where_vals: List[Any] = []
+        for token in params.split("&"):
+            if "=" not in token:
+                continue
+            k, v = token.split("=", 1)
+            if k == "limit" and v.isdigit():
+                limit = min(int(v), 500)
+            elif k == "order" and "." in v:
+                c, d = v.split(".", 1)
+                order_col = c
+                order_dir = "ASC" if d.lower() == "asc" else "DESC"
+            elif v.startswith("eq."):
+                raw_v = v[3:]
+                where_parts.append(sql.SQL("{} = %s").format(sql.Identifier(k)))
+                where_vals.append(True if raw_v == "true" else False if raw_v == "false" else raw_v)
+
+        q = sql.SQL("SELECT * FROM public.{}").format(sql.Identifier(table))
+        if where_parts:
+            q = q + sql.SQL(" WHERE ") + sql.SQL(" AND ").join(where_parts)
+        if order_col:
+            q = q + sql.SQL(" ORDER BY {} ").format(sql.Identifier(order_col)) + sql.SQL(order_dir)
+        q = q + sql.SQL(" LIMIT %s")
+        with db_service() as conn:
+            rows = conn.execute(q, [*where_vals, limit]).fetchall()
+        return [
+            {k: (v.isoformat() if hasattr(v, "isoformat") else float(v) if type(v).__name__ == "Decimal" else str(v) if type(v).__name__ == "UUID" else v) for k, v in r.items()}
+            for r in rows
+        ]
     except Exception:
-        pass
-    return None
+        return None
 
 
 def _sb_patch(table: str, query: str, body: Dict[str, Any]) -> bool:
-    url, key = _sb_config()
-    if not url or not key:
+    if not database_url() or table not in _OPS_TABLES or not body:
         return False
     try:
-        r = requests.patch(f"{url}/rest/v1/{table}?{query}", headers=_sb_headers(key), json=body, timeout=6)
-        return r.status_code in (200, 204)
+        set_parts = [sql.SQL("{} = %s").format(sql.Identifier(k)) for k in body.keys()]
+        set_vals = list(body.values())
+        where_parts: List[sql.Composable] = []
+        where_vals: List[Any] = []
+        for token in query.split("&"):
+            if "=eq." in token:
+                k, v = token.split("=eq.", 1)
+                where_parts.append(sql.SQL("{} = %s").format(sql.Identifier(k)))
+                where_vals.append(True if v == "true" else False if v == "false" else v)
+        if not where_parts:
+            return False
+        q = sql.SQL("UPDATE public.{} SET {} WHERE {}").format(
+            sql.Identifier(table),
+            sql.SQL(", ").join(set_parts),
+            sql.SQL(" AND ").join(where_parts),
+        )
+        with db_service() as conn:
+            conn.execute(q, [*set_vals, *where_vals])
+        return True
     except Exception:
         return False
-
-
-def _client_ip(request: Request) -> str:
-    xff = request.headers.get("x-forwarded-for", "")
-    if xff:
-        return xff.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
 
 
 def _sign_token(username: str) -> str:
@@ -166,7 +203,7 @@ def ops_login(body: OpsLoginReq, _rl: None = Depends(rate_limit("ops_login", 5, 
     return {
         "token": _sign_token(body.username.strip()),
         "operator": body.username.strip(),
-        "storage_mode": "supabase_service_role" if all(_sb_config()) else "local_memory",
+        "storage_mode": "docker_postgis" if all(_sb_config()) else "local_memory",
     }
 
 
@@ -283,7 +320,7 @@ def get_ops_overview(_op: str = Depends(_verify_ops_token)):
             )
 
     return {
-        "storage_mode": "supabase_service_role" if all(_sb_config()) else "local_memory",
+        "storage_mode": "docker_postgis" if all(_sb_config()) else "local_memory",
         "counts": {
             "telemetry_events": len(t_list),
             "unique_fingerprints": len({t.get("fp_hash") for t in t_list if t.get("fp_hash")}),
@@ -378,14 +415,15 @@ def ndvi_survival_crosscheck(_op: str = Depends(_verify_ops_token)):
 
 @router.post("/reminders/run")
 def trigger_followup_scheduler(_op: str = Depends(_verify_ops_token)):
-    """Manually execute the 30/90/180-day follow-up reminder job in Supabase."""
-    url, key = _sb_config()
-    if not url or not key:
-        raise HTTPException(status_code=503, detail="SUPABASE_SERVICE_ROLE_KEY not configured")
-    r = requests.post(f"{url}/rest/v1/rpc/run_followup_reminder_job", headers=_sb_headers(key), json={}, timeout=8)
-    if r.status_code not in (200, 201):
-        raise HTTPException(status_code=502, detail=f"Scheduler RPC failed: {r.text}")
-    return r.json()
+    """Manually execute the 30/90/180-day follow-up reminder job in PostGIS."""
+    if not database_url():
+        raise HTTPException(status_code=503, detail="Database is not configured")
+    try:
+        with db_service() as conn:
+            row = conn.execute("SELECT public.run_followup_reminder_job() AS result").fetchone()
+        return row["result"] if row else {"ok": True}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Scheduler RPC failed: {exc}")
 
 @router.post("/species-debug")
 async def debug_species_engines(file: UploadFile = File(...), _op: str = Depends(_verify_ops_token)):

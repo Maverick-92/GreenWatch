@@ -1,5 +1,5 @@
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '../lib/supabaseClient';
 import { downloadImpactCertificate } from '../lib/certificate';
 import { downloadCsv } from '../lib/csvExport';
 

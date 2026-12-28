@@ -3,6 +3,8 @@ import { supabase } from '../lib/supabaseClient';
 import { Capacitor } from '@capacitor/core';
 import { Browser } from '@capacitor/browser';
 import { t, useLang } from '../lib/i18n';
+const GOOGLE_OAUTH_ENABLED = import.meta.env.VITE_ENABLE_GOOGLE_OAUTH === 'true';
+
 interface PublicOrg {
   id: string;
   name: string;
@@ -370,6 +372,8 @@ export default function Auth({
           </div>
         ) : (
           <>
+
+{GOOGLE_OAUTH_ENABLED && (<>
             <button
               type="button"
               className="gw-btn secondary full"
@@ -389,6 +393,7 @@ export default function Auth({
             <div style={{ textAlign: 'center', fontSize: 12, color: 'var(--ink-tertiary)', marginBottom: 14 }}>
               {t(lang, 'auth.or_email')}
             </div>
+</>)}
 
             <div className="gw-segmented">
               <button

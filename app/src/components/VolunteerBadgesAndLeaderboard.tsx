@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '../lib/supabaseClient';
 import { t, useLang } from '../lib/i18n';
 
 interface LeaderRow {
@@ -97,7 +97,7 @@ export function VolunteerBadgesAndLeaderboard({
         const [lbRes, myTreesRes, mySurvRes] = await Promise.all([
           supabase
             .from('volunteer_leaderboard')
-            .select('user_id, name, org_or_usn, verified_saplings, total_planted')
+            .select('user_id, name, verified_saplings, total_planted')
             .limit(20),
           supabase
             .from('trees')

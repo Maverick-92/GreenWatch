@@ -1,4 +1,25 @@
 services:
+  postgis:
+    image: postgis/postgis:16-3.4-alpine
+    container_name: greenwatch-postgis
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${LOCAL_PG_USER:-greenwatch}
+      POSTGRES_PASSWORD: ${LOCAL_PG_PASSWORD:-greenwatch_dev}
+      POSTGRES_DB: ${LOCAL_PG_DB:-greenwatch}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgis_data:/var/lib/postgresql/data
+      - ./docker/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - gw_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${LOCAL_PG_USER:-greenwatch} -d${LOCAL_PG_DB:-greenwatch}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   redis:
     image: redis:7-alpine
     container_name: greenwatch-redis
@@ -31,14 +52,21 @@ services:
       - path: ./.env.docker
         required: false
     environment:
+      DATABASE_URL: postgresql://greenwatch_app:greenwatch_app_dev@postgis:5432/${LOCAL_PG_DB:-greenwatch}
       REDIS_URL: redis://redis:6379/0
+      JWT_SECRET: ${JWT_SECRET:-dev-only-jwt-secret-change-in-prod-32bytes}
+      MEDIA_DIR: /data/media
       PYTHONUNBUFFERED: "1"
       HOME: /tmp
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
+      postgis:
+        condition: service_healthy
       redis:
         condition: service_healthy
+    volumes:
+      - media_data:/data/media
     read_only: true
     tmpfs:
       - /tmp
@@ -47,32 +75,11 @@ services:
     networks:
       - gw_net
 
-  # Optional local PostGIS mirror — only starts with: docker compose --profile local-db up
-  postgis:
-    image: postgis/postgis:16-3.4-alpine
-    container_name: greenwatch-postgis
-    profiles: ["local-db"]
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: ${LOCAL_PG_USER:-greenwatch}
-      POSTGRES_PASSWORD: ${LOCAL_PG_PASSWORD:-greenwatch_dev}
-      POSTGRES_DB: ${LOCAL_PG_DB:-greenwatch}
-    ports:
-      - "127.0.0.1:5432:5432"
-    volumes:
-      - postgis_data:/var/lib/postgresql/data
-    networks:
-      - gw_net
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${LOCAL_PG_USER:-greenwatch} -d ${LOCAL_PG_DB:-greenwatch}"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
 networks:
   gw_net:
     driver: bridge
 
 volumes:
-  redis_data:
   postgis_data:
+  redis_data:
+  media_data:

@@ -317,7 +317,7 @@ def send_gmail_otp(
         raise HTTPException(status_code=400, detail="Valid email required")
 
     if not _email_configured():
-        return {"ok": False, "mode": "supabase_fallback", "message": "Use Supabase OTP fallback."}
+        return {"ok": False, "mode": "email_unconfigured", "message": "Email OTP transport is not configured."}
 
     now = time.time()
     existing = otp_get(clean_email)
@@ -347,7 +347,7 @@ def send_gmail_otp(
     ok, detail = _send_email(clean_email, subject, text)
     if not ok:
         otp_delete(clean_email)
-        return {"ok": False, "mode": "supabase_fallback", "message": f"Email error ({detail}); using fallback."}
+        return {"ok": False, "mode": "email_error", "message": f"Email delivery failed ({detail})."}
     return {"ok": True, "mode": detail, "message": f"6-digit OTP sent to {clean_email}."}
 
 
