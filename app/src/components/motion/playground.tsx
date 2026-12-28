@@ -12,6 +12,7 @@ export function CodeSlots({
   length = 6,
   status = 'idle',
   verifiedLabel = 'Verified',
+  charset = 'numeric',
   onComplete,
 }: {
   value: string;
@@ -19,12 +20,16 @@ export function CodeSlots({
   length?: number;
   status?: CodeSlotsStatus;
   verifiedLabel?: string;
+  charset?: 'numeric' | 'key';
   onComplete?: (code: string) => void;
 }) {
   const [focused, setFocused] = useState(false);
 
   const handleInput = (raw: string) => {
-    const clean = raw.replace(/\D/g, '').slice(0, length);
+    const clean =
+      charset === 'key'
+        ? raw.replace(/[^\x21-\x7E]/g, '').slice(0, length)
+        : raw.replace(/\D/g, '').slice(0, length);
     onChange(clean);
     if (clean.length === length && onComplete) onComplete(clean);
   };
@@ -70,8 +75,10 @@ export function CodeSlots({
           >
             <input
               type="text"
-              inputMode="numeric"
-              autoComplete="one-time-code"
+              inputMode={charset === 'key' ? 'text' : 'numeric'}
+              autoComplete={charset === 'key' ? 'off' : 'one-time-code'}
+              autoCapitalize="none"
+              spellCheck={false}
               maxLength={length}
               value={value}
               aria-label="Verification code"
@@ -86,7 +93,7 @@ export function CodeSlots({
               return (
                 <div
                   key={i}
-                  className={`gw-slot ${ch ? 'filled' : ''} ${isActive ? 'active' : ''} ${status === 'error' ? 'error' : ''}`.trim()}
+                  className={`gw-slot ${length > 6 ? 'compact' : ''} ${ch ? 'filled' : ''} ${isActive ? 'active' : ''} ${status === 'error' ? 'error' : ''}`.trim()}
                 >
                   {ch ? (
                     <motion.span

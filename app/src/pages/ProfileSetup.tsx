@@ -1,6 +1,9 @@
 import { type FormEvent, useEffect, useState } from 'react';
-import { supabase } from '../lib/supabaseClient';
+import { toast } from 'sonner';
+import { API_BASE_URL, supabase } from '../lib/supabaseClient';
 import { t, useLang } from '../lib/i18n';
+import { CodeSlots, LatticeLoader, StatusMark } from '../components/motion';
+import type { CodeSlotsStatus, StatusState } from '../components/motion';
 
 export interface CompletedProfile {
   name: string;
@@ -69,11 +72,18 @@ export default function ProfileSetup({
   const [orgs, setOrgs] = useState<PublicOrg[]>([]);
   const [joinCode, setJoinCode] = useState('');
 
-  const [adminPasskey, setAdminPasskey] = useState('');
   const [adminOrgAction, setAdminOrgAction] = useState<'create' | 'join'>('create');
   const [selectedOrgId, setSelectedOrgId] = useState('');
   const [newOrgName, setNewOrgName] = useState('');
   const [newOrgType, setNewOrgType] = useState<'nss' | 'ngo' | 'municipal'>('nss');
+
+  // Step 2: OTP-style 8-char mixed key window for NGO/Faculty Admin
+  const [adminKeyStep, setAdminKeyStep] = useState(false);
+  const [adminKeyCode, setAdminKeyCode] = useState('');
+  const [adminKeySentTo, setAdminKeySentTo] = useState('');
+  const [slotStatus, setSlotStatus] = useState<CodeSlotsStatus>('idle');
+  const [sendingKey, setSendingKey] = useState(false);
+  const [useManualKey, setUseManualKey] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -93,6 +103,130 @@ export default function ProfileSetup({
   const normalizedUsn = orgOrUsn.trim().toUpperCase();
   const isUsnValid = USN_REGEX.test(normalizedUsn);
 
+  function getTargetAdminOrg() {
+    const picked = orgs.find((o) => o.id === selectedOrgId);
+    const targetOrgName =
+      adminOrgAction === 'create' || orgs.length === 0
+        ? newOrgName.trim()
+        : picked?.name || newOrgName.trim();
+    const targetOrgType =
+      adminOrgAction === 'create' || orgs.length === 0
+        ? newOrgType
+        : picked?.org_type || newOrgType;
+    return { targetOrgName, targetOrgType };
+  }
+
+  async function dispatchAdminKeyEmail() {
+    setError(null);
+    setSendingKey(true);
+    try {
+      const { data: sess } = await supabase.auth.getSession();
+      const token = sess.session?.access_token;
+      if (!token) throw new Error('Session expired. Please sign in again.');
+
+      const { targetOrgName, targetOrgType } = getTargetAdminOrg();
+      const base = API_BASE_URL.replace(/\/+$/, '');
+      const res = await fetch(`${base}/org/request-admin-key`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ org_name: targetOrgName, org_type: targetOrgType }),
+      });
+
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        sent_to?: string;
+        detail?: string;
+      };
+      if (!res.ok || !data.ok) {
+        throw new Error(data.detail || `Failed to send admin key (HTTP ${res.status}).`);
+      }
+
+      setAdminKeySentTo(data.sent_to || 'your Gmail');
+      setAdminKeyCode('');
+      setSlotStatus('idle');
+      setAdminKeyStep(true);
+      toast.success('Admin key emailed', {
+        description: `Check ${data.sent_to || 'your Gmail'} for your 8-character key.`,
+      });
+    } catch (err) {
+      const msg = (err as Error).message || 'Could not send admin key.';
+      setError(msg);
+      toast.error('Key delivery failed', { description: msg });
+    } finally {
+      setSendingKey(false);
+    }
+  }
+
+  async function redeemAndFinishAdmin(rawKey: string) {
+    if (saving || slotStatus === 'verified') return;
+    const cleanKey = rawKey.trim();
+    if (cleanKey.length < 6) {
+      setSlotStatus('error');
+      setError('Enter the complete admin key from your email.');
+      return;
+    }
+
+    const finalName = name.trim();
+    const cleanPhone = normalizeIndianPhone(phone);
+    if (!cleanPhone) {
+      setError('Enter a valid 10-digit Indian mobile number.');
+      return;
+    }
+
+    setSaving(true);
+    setSlotStatus('verifying');
+    setError(null);
+    try {
+      const { targetOrgName, targetOrgType } = getTargetAdminOrg();
+      const { data: redeemed, error: pkErr } = await supabase.rpc('redeem_org_passkey', {
+        p_passkey: cleanKey,
+        p_org_name: targetOrgName,
+        p_org_type: targetOrgType,
+      });
+      if (pkErr) throw pkErr;
+
+      const res = redeemed as RpcOrgResult;
+      const finalOrgOrUsn = res.name || targetOrgName;
+
+      const { error: dbErr } = await supabase
+        .from('users')
+        .update({
+          name: finalName,
+          org_or_usn: finalOrgOrUsn,
+          phone: cleanPhone,
+          branch: null,
+          semester: null,
+        })
+        .eq('id', userId);
+      if (dbErr) throw dbErr;
+
+      setSlotStatus('verified');
+      toast.success('Admin access unlocked', { description: finalOrgOrUsn });
+      window.setTimeout(() => {
+        onDone({
+          name: finalName,
+          role: 'ngo_admin',
+          org_or_usn: finalOrgOrUsn,
+          organization_id: res.organization_id,
+          org_name: res.name,
+          org_type: res.org_type,
+          branch: null,
+          semester: null,
+        });
+      }, 650);
+    } catch (err) {
+      const msg = (err as Error).message || 'Invalid or expired admin key.';
+      setSlotStatus('error');
+      setError(msg);
+      toast.error('Key rejected', { description: msg });
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function handleSave(e: FormEvent) {
     e.preventDefault();
     setError(null);
@@ -109,20 +243,7 @@ export default function ProfileSetup({
       return;
     }
 
-    if (role === 'volunteer') {
-      if (!USN_REGEX.test(normalizedUsn)) {
-        setError('USN must match format: 1RN25CS001 (or 1RN25CS001-T for transfer students).');
-        return;
-      }
-      if (joinCode.trim().length < 4) {
-        setError('Enter the Organization Join Code provided by your NSS/NGO coordinator.');
-        return;
-      }
-    } else {
-      if (adminPasskey.trim().length < 6) {
-        setError('Enter the Maintainer Passkey issued to your organization.');
-        return;
-      }
+    if (role === 'ngo_admin') {
       if ((adminOrgAction === 'create' || orgs.length === 0) && newOrgName.trim().length < 3) {
         setError('Enter your Organization / NSS name (min 3 characters).');
         return;
@@ -131,63 +252,37 @@ export default function ProfileSetup({
         setError('Select an existing organization to link.');
         return;
       }
+      await dispatchAdminKeyEmail();
+      return;
+    }
+
+    // Volunteer flow
+    if (!USN_REGEX.test(normalizedUsn)) {
+      setError('USN must match format: 1RN25CS001 (or 1RN25CS001-T for transfer students).');
+      return;
+    }
+    if (joinCode.trim().length < 4) {
+      setError('Enter the Organization Join Code provided by your NSS/NGO coordinator.');
+      return;
     }
 
     setSaving(true);
     try {
-      let finalOrgId: string | null = null;
-      let finalOrgName: string | null = null;
-      let finalOrgType: string | null = null;
-      let finalRole: 'volunteer' | 'ngo_admin' = 'volunteer';
+      const { data: joined, error: joinErr } = await supabase.rpc('join_org_by_code', {
+        p_join_code: joinCode.trim(),
+      });
+      if (joinErr) throw joinErr;
 
-      if (role === 'ngo_admin') {
-        const picked = orgs.find((o) => o.id === selectedOrgId);
-        const targetOrgName =
-          adminOrgAction === 'create' || orgs.length === 0
-            ? newOrgName.trim()
-            : picked?.name || newOrgName.trim();
-        const targetOrgType =
-          adminOrgAction === 'create' || orgs.length === 0
-            ? newOrgType
-            : picked?.org_type || newOrgType;
+      const res = joined as RpcOrgResult;
+      const finalSem = Number(semester);
 
-        const { data: redeemed, error: pkErr } = await supabase.rpc('redeem_org_passkey', {
-          p_passkey: adminPasskey.trim(),
-          p_org_name: targetOrgName,
-          p_org_type: targetOrgType,
-        });
-        if (pkErr) throw pkErr;
-
-        const res = redeemed as RpcOrgResult;
-        finalOrgId = res.organization_id;
-        finalOrgName = res.name;
-        finalOrgType = res.org_type;
-        finalRole = 'ngo_admin';
-      } else {
-        const { data: joined, error: joinErr } = await supabase.rpc('join_org_by_code', {
-          p_join_code: joinCode.trim(),
-        });
-        if (joinErr) throw joinErr;
-
-        const res = joined as RpcOrgResult;
-        finalOrgId = res.organization_id;
-        finalOrgName = res.name;
-        finalOrgType = res.org_type;
-        finalRole = 'volunteer';
-      }
-
-      const finalOrgOrUsn = finalRole === 'volunteer' ? normalizedUsn : finalOrgName || newOrgName.trim();
-      const finalBranch = finalRole === 'volunteer' ? branch : null;
-      const finalSem = finalRole === 'volunteer' ? Number(semester) : null;
-
-      // Update ONLY non-privileged profile fields (role & organization_id are locked by DB trigger)
       const { error: dbErr } = await supabase
         .from('users')
         .update({
           name: finalName,
-          org_or_usn: finalOrgOrUsn,
+          org_or_usn: normalizedUsn,
           phone: cleanPhone,
-          branch: finalBranch,
+          branch,
           semester: finalSem,
         })
         .eq('id', userId);
@@ -195,12 +290,12 @@ export default function ProfileSetup({
 
       onDone({
         name: finalName,
-        role: finalRole,
-        org_or_usn: finalOrgOrUsn,
-        organization_id: finalOrgId,
-        org_name: finalOrgName,
-        org_type: finalOrgType,
-        branch: finalBranch,
+        role: 'volunteer',
+        org_or_usn: normalizedUsn,
+        organization_id: res.organization_id,
+        org_name: res.name,
+        org_type: res.org_type,
+        branch,
         semester: finalSem,
       });
     } catch (err) {
@@ -210,6 +305,137 @@ export default function ProfileSetup({
     }
   }
 
+  // STEP 2 WINDOW: OTP-style 8-character mixed Admin Key Verification
+  if (role === 'ngo_admin' && adminKeyStep) {
+    const markState: StatusState =
+      slotStatus === 'verified'
+        ? 'success'
+        : slotStatus === 'error'
+          ? 'error'
+          : saving || sendingKey
+            ? 'loading'
+            : 'idle';
+
+    return (
+      <div className="gw-auth-wrap">
+        <div className="gw-auth-card" style={{ maxWidth: 460 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+            <div style={{ fontFamily: 'var(--display)', fontWeight: 800, fontSize: 18 }}>
+              Enter Admin Access Key
+            </div>
+            <StatusMark
+              status={markState}
+              labels={{
+                idle: 'Key sent',
+                loading: saving ? 'Verifying...' : 'Sending...',
+                success: 'Unlocked',
+                error: 'Invalid key',
+              }}
+            />
+          </div>
+
+          <div style={{ fontSize: 13, color: 'var(--ink-secondary)', marginBottom: 18, lineHeight: 1.55 }}>
+            We sent an 8-character key (letters, numbers & symbols) to <strong>{adminKeySentTo}</strong>. Paste or type it below to activate <strong>{getTargetAdminOrg().targetOrgName}</strong>.
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void redeemAndFinishAdmin(adminKeyCode);
+            }}
+            style={{ display: 'grid', gap: 16 }}
+          >
+            {!useManualKey ? (
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
+                <label className="gw-label" style={{ alignSelf: 'flex-start', marginBottom: 0 }}>
+                  8-Character Access Key (Case-Sensitive)
+                </label>
+                <CodeSlots
+                  value={adminKeyCode}
+                  onChange={(next) => {
+                    setAdminKeyCode(next);
+                    if (slotStatus === 'error') setSlotStatus('idle');
+                  }}
+                  length={8}
+                  charset="key"
+                  status={slotStatus}
+                  verifiedLabel="Admin Verified"
+                  onComplete={(full) => void redeemAndFinishAdmin(full)}
+                />
+              </div>
+            ) : (
+              <div className="gw-field" style={{ marginBottom: 0 }}>
+                <label className="gw-label">Existing Maintainer Passkey</label>
+                <input
+                  className="gw-input gw-mono"
+                  type="text"
+                  required
+                  placeholder="e.g., RNSIT-NSS-2026"
+                  value={adminKeyCode}
+                  onChange={(e) => {
+                    setAdminKeyCode(e.target.value);
+                    if (slotStatus === 'error') setSlotStatus('idle');
+                  }}
+                />
+              </div>
+            )}
+
+            {(saving || sendingKey) && (
+              <div style={{ display: 'flex', justifyContent: 'center' }}>
+                <LatticeLoader label={saving ? 'Verifying admin key...' : 'Sending new key...'} />
+              </div>
+            )}
+
+            <button
+              type="submit"
+              className="gw-btn primary full"
+              disabled={saving || sendingKey || slotStatus === 'verified'}
+            >
+              {slotStatus === 'verified' ? 'Verified' : saving ? 'Verifying...' : 'Verify & Open Dashboard'}
+            </button>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="gw-btn sm secondary"
+                disabled={sendingKey || saving}
+                onClick={() => void dispatchAdminKeyEmail()}
+              >
+                Resend Key
+              </button>
+              <button
+                type="button"
+                className="gw-btn sm"
+                disabled={saving}
+                onClick={() => {
+                  setUseManualKey((v) => !v);
+                  setAdminKeyCode('');
+                  setSlotStatus('idle');
+                  setError(null);
+                }}
+              >
+                {useManualKey ? 'Use 8-Slot Key' : 'Have a Passkey?'}
+              </button>
+              <button
+                type="button"
+                className="gw-btn sm"
+                disabled={saving}
+                onClick={() => {
+                  setAdminKeyStep(false);
+                  setError(null);
+                }}
+              >
+                {'\u2190'} Edit Details
+              </button>
+            </div>
+          </form>
+
+          {error && <div className="gw-alert danger" style={{ marginTop: 14 }}>{error}</div>}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="gw-auth-wrap">
       <div className="gw-auth-card">
@@ -217,7 +443,9 @@ export default function ProfileSetup({
           {t(lang, 'profile.title')}
         </div>
         <div style={{ fontSize: 13, color: 'var(--ink-secondary)', marginBottom: 18 }}>
-          Verify your organization membership using your group's Join Code or Admin Passkey.
+          {role === 'ngo_admin'
+            ? 'Enter your coordinator details. We will email an 8-character access key to verify your account.'
+            : "Verify your organization membership using your group's Join Code."}
         </div>
 
         <form onSubmit={handleSave}>
@@ -258,23 +486,8 @@ export default function ProfileSetup({
           {role === 'ngo_admin' ? (
             <div
               className="gw-field"
-              style={{ padding: 10, borderRadius: 10, background: 'rgba(27,67,50,0.05)', display: 'grid', gap: 10 }}
+              style={{ padding: 12, borderRadius: 10, background: 'rgba(27,67,50,0.06)', display: 'grid', gap: 10 }}
             >
-              <div>
-                <label className="gw-label">Maintainer Passkey (Required)</label>
-                <input
-                  className="gw-input"
-                  type="password"
-                  required
-                  placeholder="Issued by GreenWatch maintainer"
-                  value={adminPasskey}
-                  onChange={(e) => setAdminPasskey(e.target.value)}
-                />
-                <div style={{ fontSize: 11.5, marginTop: 4, color: 'var(--ink-tertiary)' }}>
-                  Admin creation is passkey-gated to prevent unauthorized organization spoofing.
-                </div>
-              </div>
-
               {orgs.length > 0 && (
                 <div className="gw-segmented" style={{ marginBottom: 0 }}>
                   <button
@@ -335,6 +548,10 @@ export default function ProfileSetup({
                   </select>
                 </div>
               )}
+
+              <div style={{ fontSize: 11.5, color: 'var(--ink-tertiary)', lineHeight: 1.45 }}>
+                Next step: we will email a one-time 8-character key (letters, numbers & symbols) to your Gmail.
+              </div>
             </div>
           ) : (
             <>
@@ -399,8 +616,20 @@ export default function ProfileSetup({
             </>
           )}
 
-          <button className="gw-btn primary full" type="submit" disabled={saving}>
-            {saving ? t(lang, 'profile.saving') : t(lang, 'profile.save_continue')}
+          {sendingKey && (
+            <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 12 }}>
+              <LatticeLoader label="Sending 8-character admin key..." />
+            </div>
+          )}
+
+          <button className="gw-btn primary full" type="submit" disabled={saving || sendingKey}>
+            {role === 'ngo_admin'
+              ? sendingKey
+                ? 'Sending Admin Key...'
+                : 'Send Admin Key to Gmail'
+              : saving
+                ? t(lang, 'profile.saving')
+                : t(lang, 'profile.save_continue')}
           </button>
         </form>
 

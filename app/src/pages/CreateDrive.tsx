@@ -89,9 +89,9 @@ export default function CreateDrive({
     if (!mapElRef.current || mapRef.current) return;
 
     const map = L.map(mapElRef.current, { zoomControl: true }).setView([lat, lng], 14);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '\u00a9 OpenStreetMap contributors',
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+      maxZoom: 20,
+      attribution: 'Tiles \u00a9 Esri',
     }).addTo(map);
 
     const pinIcon = L.divIcon({
@@ -488,7 +488,7 @@ export default function CreateDrive({
             {/* Cohort / Semester Targeting */}
             <div
               className="gw-field"
-              style={{ padding: 12, borderRadius: 10, background: 'rgba(27,67,50,0.04)', display: 'grid', gap: 8 }}
+              style={{ padding: 12, borderRadius: 10, background: 'var(--gw-surface-subtle, rgba(27,67,50,0.04))', border: '1px solid var(--gw-border, transparent)', display: 'grid', gap: 8 }}
             >
               <label className="gw-label" style={{ margin: 0 }}>
                 Target Semesters {orgType === 'nss' ? '(NSS Cohort Filter)' : '(Optional)'}
@@ -528,7 +528,7 @@ export default function CreateDrive({
             {/* Uber / Rapido-style Drive Site Pin Picker */}
             <div
               className="gw-field"
-              style={{ padding: 12, borderRadius: 10, background: 'rgba(27,67,50,0.05)', display: 'grid', gap: 10 }}
+              style={{ padding: 12, borderRadius: 10, background: 'var(--gw-surface-subtle, rgba(27,67,50,0.05))', border: '1px solid var(--gw-border, transparent)', display: 'grid', gap: 10 }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <label className="gw-label" style={{ margin: 0 }}>{t(lang, 'create_drive.site_label')}</label>
@@ -542,12 +542,12 @@ export default function CreateDrive({
                 style={{
                   padding: '8px 10px',
                   borderRadius: 8,
-                  background: '#ffffff',
-                  border: '1px solid rgba(27,67,50,0.18)',
+                  background: 'var(--gw-surface-elevated, var(--surface))',
+                  border: '1px solid var(--gw-border, rgba(27,67,50,0.18))',
                 }}
               >
-                <div style={{ fontSize: 13.5, fontWeight: 700, color: '#1b4332' }}>{areaName}</div>
-                <div className="gw-mono" style={{ fontSize: 11, color: 'var(--ink-tertiary)', marginTop: 2 }}>
+                <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--gw-ink, #1b4332)' }}>{areaName}</div>
+                <div className="gw-mono" style={{ fontSize: 11, color: 'var(--gw-ink-muted, var(--ink-tertiary))', marginTop: 2 }}>
                   Pin: {lat.toFixed(5)}, {lng.toFixed(5)} {'\u00b7'} Drag pin or tap anywhere on map
                 </div>
               </div>
@@ -580,9 +580,9 @@ export default function CreateDrive({
               {searchResults.length > 0 && (
                 <div
                   style={{
-                    background: '#ffffff',
+                    background: 'var(--gw-surface-elevated, var(--surface))',
                     borderRadius: 8,
-                    border: '1px solid var(--border)',
+                    border: '1px solid var(--gw-border, var(--border))',
                     overflow: 'hidden',
                   }}
                 >
@@ -597,8 +597,9 @@ export default function CreateDrive({
                         textAlign: 'left',
                         padding: '8px 10px',
                         border: 'none',
-                        borderTop: idx > 0 ? '1px solid var(--border)' : 'none',
-                        background: '#ffffff',
+                        borderTop: idx > 0 ? '1px solid var(--gw-border, var(--border))' : 'none',
+                        background: 'var(--gw-surface-elevated, var(--surface))',
+                        color: 'var(--gw-ink, var(--ink))',
                         fontSize: 12.5,
                         cursor: 'pointer',
                       }}

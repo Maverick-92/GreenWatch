@@ -12,7 +12,7 @@ import requests
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from auth_deps import rate_limit, require_ngo_admin
+from auth_deps import rate_limit, require_current_user, require_ngo_admin
 from state_store import otp_delete, otp_get, otp_set
 
 router = APIRouter(prefix="/org", tags=["Organizations, Roster & OTP"])
@@ -381,3 +381,109 @@ def verify_gmail_otp(
 
     otp_delete(clean_email)
     return {"ok": True, "verified": True}
+
+class RequestAdminKeyReq(BaseModel):
+    org_name: str
+    org_type: str = "nss"
+
+
+def _generate_mixed_admin_key(length: int = 8) -> str:
+    upper = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+    lower = "abcdefghijkmnopqrstuvwxyz"
+    digits = "23456789"
+    special = "@#$%&*!?"
+    chars = [
+        secrets.choice(upper),
+        secrets.choice(upper),
+        secrets.choice(lower),
+        secrets.choice(lower),
+        secrets.choice(digits),
+        secrets.choice(digits),
+        secrets.choice(special),
+        secrets.choice(special),
+    ]
+    pool = upper + lower + digits + special
+    while len(chars) < length:
+        chars.append(secrets.choice(pool))
+    secrets.SystemRandom().shuffle(chars)
+    return "".join(chars[:length])
+
+
+def _insert_one_time_passkey(passkey_hash: str, org_name: str, org_type: str) -> None:
+    import psycopg
+
+    db_url = os.getenv("DATABASE_URL", "").strip()
+    if not db_url:
+        raise HTTPException(status_code=503, detail="Database is not configured")
+    with psycopg.connect(db_url) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SET LOCAL ROLE service_role")
+            cur.execute(
+                """
+                INSERT INTO public.org_passkeys (passkey_hash, org_name, org_type, max_uses, is_active)
+                VALUES (%s, %s, %s, 1, true)
+                """,
+                (passkey_hash, org_name, org_type),
+            )
+        conn.commit()
+
+
+def _mask_email(addr: str) -> str:
+    if "@" not in addr:
+        return addr
+    local, domain = addr.split("@", 1)
+    if len(local) <= 2:
+        return f"{local[0]}*@{domain}"
+    return f"{local[:2]}{'*' * min(6, len(local) - 2)}@{domain}"
+
+
+@router.post("/request-admin-key")
+def request_admin_key(
+    body: RequestAdminKeyReq,
+    user: Dict[str, Any] = Depends(require_current_user),
+    _rl: None = Depends(rate_limit("request_admin_key", 5, 600)),
+):
+    org_name = body.org_name.strip()
+    org_type = body.org_type.strip().lower()
+    if len(org_name) < 3:
+        raise HTTPException(status_code=400, detail="Organization name must be at least 3 characters.")
+    if org_type not in {"nss", "ngo", "municipal"}:
+        org_type = "ngo"
+
+    if not _email_configured():
+        raise HTTPException(status_code=503, detail="Email delivery is not configured on the server.")
+
+    delivery_mode = os.getenv("ADMIN_KEY_DELIVERY", "applicant").strip().lower()
+    applicant_email = str(user.get("email") or "").strip().lower()
+    if delivery_mode == "maintainer":
+        target_email = (os.getenv("ADMIN_KEY_APPROVER_EMAIL") or os.getenv("SMTP_USER") or "").strip().lower()
+    else:
+        target_email = applicant_email
+
+    if "@" not in target_email:
+        raise HTTPException(status_code=400, detail="No valid Gmail address found for this account.")
+
+    raw_key = _generate_mixed_admin_key(8)
+    key_hash = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+    _insert_one_time_passkey(key_hash, org_name, org_type)
+
+    subject = f"Your GreenWatch Admin Access Key: {raw_key}"
+    body_text = (
+        f"Hello,\n\n"
+        f"An organization coordinator registration was requested for '{org_name}' ({org_type.upper()})"
+        f" by {applicant_email}.\n\n"
+        f"Your one-time 8-character Admin Key is:\n\n"
+        f"    {raw_key}\n\n"
+        f"Enter this key in the GreenWatch verification window (case-sensitive, includes symbols).\n\n"
+        f"- GreenWatch"
+    )
+    ok, detail = _send_email(target_email, subject, body_text)
+    if not ok:
+        raise HTTPException(status_code=502, detail=f"Could not email admin key ({detail}).")
+
+    return {
+        "ok": True,
+        "key_length": 8,
+        "delivery_mode": delivery_mode,
+        "sent_to": _mask_email(target_email),
+    }

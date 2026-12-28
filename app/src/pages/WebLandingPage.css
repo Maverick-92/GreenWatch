@@ -116,13 +116,13 @@
   padding: 76px 24px 72px;
   text-align: center;
   background:
-    radial-gradient(ellipse 70% 55% at 50% 0%, rgba(45, 138, 86, 0.18), transparent 72%),
+    radial-gradient(ellipse 70% 55% at 50% 0%, rgba(28, 94, 60, 0.08), transparent 72%),
     var(--gw-surface);
 }
 
 [data-theme='dark'] .gwl-hero {
   background:
-    radial-gradient(ellipse 70% 55% at 50% 0%, rgba(66, 184, 124, 0.2), transparent 72%),
+    radial-gradient(ellipse 70% 55% at 50% 0%, rgba(78, 196, 134, 0.11), transparent 72%),
     var(--gw-surface);
 }
 

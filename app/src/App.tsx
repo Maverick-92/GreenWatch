@@ -377,8 +377,37 @@ export default function App() {
 
   const isWeb = !Capacitor.isNativePlatform();
   const [downloadModalOpen, setDownloadModalOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('gw_sidebar_collapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleSidebar = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('gw_sidebar_collapsed', next ? '1' : '0');
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, []);
   const [showWebLanding, setShowWebLanding] = useState(isWeb);
+  const [profileDeferred, setProfileDeferred] = useState(false);
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        setSuperAdminOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []); // gw-operator-shortcut
   useEffect(() => {
     if (syncNotice) toast.success(syncNotice);
   }, [syncNotice]);
@@ -425,6 +454,8 @@ export default function App() {
             if (isWeb) {
               window.history.replaceState({ gwLanding: false, gwAuth: false }, '');
             }
+            setProfileDeferred(false);
+            setShowWebLanding(false);
             setSession(data.session);
             setAuthModal(null);
           });
@@ -440,17 +471,24 @@ export default function App() {
     );
   }
 
-  if (isWeb && !session && showWebLanding) {
+  if (isWeb && showWebLanding) {
     return (
       <>
         <WebLandingPage
           onOpenDownload={() => setDownloadModalOpen(true)}
           onOpenAdminLogin={() => {
-            window.history.pushState({ gwLanding: true, gwAuth: true }, '');
-            setAuthModal({ mode: 'login', role: 'ngo_admin' });
+            if (session) {
+              window.history.pushState({ gwLanding: false, gwAuth: false }, '');
+              setProfileDeferred(false);
+              setShowWebLanding(false);
+            } else {
+              window.history.pushState({ gwLanding: true, gwAuth: true }, '');
+              setAuthModal({ mode: 'login', role: 'ngo_admin' });
+            }
           }}
           onEnterPublicPortal={(target) => {
             window.history.pushState({ gwLanding: false, gwAuth: false }, '');
+            setProfileDeferred(true);
             setShowWebLanding(false);
             setTab(target);
           }}
@@ -472,19 +510,68 @@ export default function App() {
     );
   }
 
-  if (session && profileLoaded && profile && (!profile.org_or_usn || !profile.organization_id)) {
+  if (session && profileLoaded && profile && (!profile.org_or_usn || !profile.organization_id) && !profileDeferred) {
     return (
-      <ProfileSetup
-        userId={session.user.id}
-        defaultName={profile.name || session.user.email?.split('@')[0] || 'Volunteer'}
-        defaultRole={profile.role}
-        defaultOrgOrUsn={profile.org_or_usn}
-        onDone={(updated) => setProfile(updated)}
-      />
+      <div style={{ minHeight: '100vh', background: 'var(--gw-surface)' }}>
+        <div
+          style={{
+            position: 'sticky',
+            top: 0,
+            zIndex: 40,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            padding: '12px 20px',
+            background: 'var(--gw-surface-elevated)',
+            borderBottom: '1px solid var(--gw-border)',
+          }}
+        >
+          <button
+            type="button"
+            className="gw-btn sm secondary"
+            onClick={() => {
+              setProfileDeferred(true);
+              if (isWeb) {
+                window.history.pushState({ gwLanding: true, gwAuth: false }, '');
+                setShowWebLanding(true);
+              } else {
+                setTab('map');
+              }
+            }}
+          >
+            {'\u2190'} Back to Home
+          </button>
+          <button
+            type="button"
+            className="gw-btn sm secondary"
+            onClick={() => {
+              setProfileDeferred(false);
+              void supabase.auth.signOut();
+              if (isWeb) {
+                window.history.replaceState({ gwLanding: true, gwAuth: false }, '');
+                setShowWebLanding(true);
+              }
+            }}
+          >
+            Sign Out
+          </button>
+        </div>
+        <ProfileSetup
+          userId={session.user.id}
+          defaultName={profile.name || session.user.email?.split('@')[0] || 'Volunteer'}
+          defaultRole={profile.role}
+          defaultOrgOrUsn={profile.org_or_usn}
+          onDone={(updated) => {
+            setProfileDeferred(false);
+            setProfile(updated);
+          }}
+        />
+      </div>
     );
   }
 
-  if (isWeb && session && profileLoaded && appRole === 'volunteer') {
+  if (isWeb && session && profileLoaded && appRole === 'volunteer' && Boolean(profile?.organization_id)) {
     return (
       <>
         <VolunteerWebGate
@@ -524,7 +611,7 @@ export default function App() {
   }
 
   return (
-    <div className="gw-layout">
+    <div className={`gw-layout ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
       <aside className="gw-sidebar">
         <div>
           <div className="gw-logo-row">
@@ -535,26 +622,56 @@ export default function App() {
                 <path d="M12 13c5 0 8-3.5 8-8-4.5 0-8 3-8 8Z" />
               </svg>
             </div>
-            <div>
+            <div style={{ minWidth: 0 }}>
               <div className="gw-logo-title">GreenWatch</div>
               <div className="gw-logo-tag">
                 {profile?.org_name || (appRole === 'public' ? 'Public Citizen Portal' : 'Field Verification Portal')}
               </div>
             </div>
+            <button
+              type="button"
+              className="gw-sidebar-close"
+              onClick={toggleSidebar}
+              aria-label="Close sidebar"
+              title="Close sidebar"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M15 18l-6-6 6-6" />
+              </svg>
+            </button>
           </div>
 
           <nav className="gw-nav">
-            {allowedTabs.map((key) => (
-              <button
-                key={key}
-                type="button"
-                className={`gw-nav-btn ${tab === key ? 'active' : ''}`}
-                onClick={() => setTab(key)}
-              >
-                <NavIcon tab={key} />
-                <span>{t(lang, `tab.${key}`, TAB_META[key].label)}</span>
-              </button>
-            ))}
+            {allowedTabs.map((key) => {
+              const lockedOnWeb = isWeb && (key === 'capture' || key === 'survival');
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  className={`gw-nav-btn ${tab === key ? 'active' : ''}`}
+                  onClick={() => setTab(key)}
+                  title={lockedOnWeb ? 'Locked on Web ? Use Android App' : undefined}
+                >
+                  <NavIcon tab={key} />
+                  <span>{t(lang, `tab.${key}`, TAB_META[key].label)}</span>
+                  {lockedOnWeb && (
+                    <svg
+                      width="13"
+                      height="13"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      aria-label="App only"
+                      style={{ marginLeft: 'auto', opacity: 0.7 }}
+                    >
+                      <rect x="4" y="11" width="16" height="10" rx="2" />
+                      <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+                    </svg>
+                  )}
+                </button>
+              );
+            })}
           </nav>
         </div>
 
@@ -610,8 +727,29 @@ export default function App() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <button
               type="button"
-              onClick={() => setSuperAdminOpen(true)}
-              aria-label="Open GreenWatch Analytics Console"
+              className="gw-sidebar-toggle"
+              onClick={toggleSidebar}
+              aria-label={sidebarCollapsed ? 'Open sidebar' : 'Close sidebar'}
+              title={sidebarCollapsed ? 'Open sidebar' : 'Close sidebar'}
+            >
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <rect x="3" y="4" width="18" height="16" rx="2" />
+                <line x1="9" y1="4" x2="9" y2="20" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                if (e.altKey && e.shiftKey) {
+                  setSuperAdminOpen(true);
+                } else if (isWeb) {
+                  window.history.pushState({ gwLanding: true, gwAuth: false }, '');
+                  setShowWebLanding(true);
+                } else {
+                  setTab('home');
+                }
+              }}
+              aria-label="GreenWatch Home"
               title="GreenWatch"
               style={{
                 width: 34,
@@ -658,7 +796,7 @@ export default function App() {
                 Download App
               </button>
             )}
-            {isWeb && !session && (
+            {isWeb && (
               <button
                 type="button"
                 className="gw-btn sm secondary"
@@ -780,11 +918,69 @@ export default function App() {
           )}
 
           <ErrorBoundary resetKey={`${tab}-${drivesVersion}`}>
-            {tab === 'capture' && session && (
+            {(tab === 'capture' || tab === 'survival') && isWeb && (
+              <div
+                className="gw-card"
+                style={{
+                  maxWidth: 540,
+                  margin: '28px auto',
+                  textAlign: 'center',
+                  padding: '32px 24px',
+                  display: 'grid',
+                  gap: 14,
+                  justifyItems: 'center',
+                }}
+              >
+                <div
+                  style={{
+                    width: 52,
+                    height: 52,
+                    borderRadius: 14,
+                    background: 'var(--gw-surface-subtle, var(--surface-subtle))',
+                    border: '1px solid var(--gw-border, var(--border))',
+                    color: 'var(--gw-accent, #1b4332)',
+                    display: 'grid',
+                    placeItems: 'center',
+                  }}
+                >
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <rect x="4" y="11" width="16" height="10" rx="2" />
+                    <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+                  </svg>
+                </div>
+                <div style={{ display: 'grid', gap: 6 }}>
+                  <h3 className="gw-card-title" style={{ margin: 0, fontSize: 19 }}>
+                    Locked ? Please Use the GreenWatch App
+                  </h3>
+                  <p className="gw-card-sub" style={{ margin: 0, lineHeight: 1.55, maxWidth: 420 }}>
+                    <strong>{TAB_META[tab].title}</strong> is locked on Web because field logging requires live
+                    camera and GPS verification. Please use the GreenWatch Android app for this feature.
+                  </p>
+                </div>
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center', marginTop: 4 }}>
+                  <button
+                    type="button"
+                    className="gw-btn primary"
+                    onClick={() => setDownloadModalOpen(true)}
+                  >
+                    Download Android App
+                  </button>
+                  <button
+                    type="button"
+                    className="gw-btn secondary"
+                    onClick={() => setTab(appRole === 'ngo_admin' ? 'admin' : 'map')}
+                  >
+                    Back to {appRole === 'ngo_admin' ? 'Admin' : 'Map'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {tab === 'capture' && session && !isWeb && (
               <Capture key={`cap-${drivesVersion}`} userId={session.user.id} onQueueChange={refreshPending} />
             )}
 
-            {tab === 'survival' && session && (
+            {tab === 'survival' && session && !isWeb && (
               <Survival userId={session.user.id} onQueueChange={refreshPending} />
             )}
 

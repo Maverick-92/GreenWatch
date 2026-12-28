@@ -84,11 +84,13 @@ export function MapView({ supabase }: { supabase: SupabaseClient }) {
   useEffect(() => {
     if (!mapElRef.current || mapRef.current) return;
 
-    // Default centered on RNSIT Bengaluru
-    const map = L.map(mapElRef.current, { zoomControl: true }).setView([12.9022, 77.5186], 15);
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+    // Default locked onto Bengaluru
+    const BENGALURU_CENTER: [number, number] = [12.9716, 77.5946];
+    const BENGALURU_ZOOM = 12;
+    const map = L.map(mapElRef.current, { zoomControl: true, minZoom: 6 }).setView(BENGALURU_CENTER, BENGALURU_ZOOM);
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
       maxZoom: 20,
-      attribution: '© OpenStreetMap & CARTO',
+      attribution: 'Tiles © Esri',
     }).addTo(map);
     mapRef.current = map;
 
@@ -187,8 +189,14 @@ export function MapView({ supabase }: { supabase: SupabaseClient }) {
       }
 
       setCounts({ verified: vCount, pending: pCount, cutting: cCount });
-      if (bounds.length > 0) {
-        map.fitBounds(L.latLngBounds(bounds).pad(0.18), { maxZoom: 17 });
+      const blrBounds = bounds.filter((pt) => {
+        const [la, ln] = pt as [number, number];
+        return Number.isFinite(la) && Number.isFinite(ln) && la >= 12.6 && la <= 13.4 && ln >= 77.2 && ln <= 78.0;
+      });
+      if (blrBounds.length > 0) {
+        map.fitBounds(L.latLngBounds(blrBounds).pad(0.18), { maxZoom: 16 });
+      } else {
+        map.setView(BENGALURU_CENTER, BENGALURU_ZOOM);
       }
     }
 
