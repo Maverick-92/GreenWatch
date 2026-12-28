@@ -48,7 +48,7 @@ export interface QueryResult<T = any> {
   count?: number | null;
 }
 
-function normalizeUser(raw: Record<string, unknown>): User {
+function normalizeUser(raw: Record<string, unknown>, providerOverride?: string): User {
   const meta: Record<string, unknown> = {
     name: raw.name ?? undefined,
     org_or_usn: raw.org_or_usn ?? undefined,
@@ -69,7 +69,7 @@ function normalizeUser(raw: Record<string, unknown>): User {
     branch: (raw.branch as string | null) ?? null,
     semester: typeof raw.semester === 'number' ? raw.semester : null,
     user_metadata: meta,
-    app_metadata: { provider: 'email' },
+    app_metadata: { provider: providerOverride || (typeof raw.auth_provider === 'string' ? raw.auth_provider : 'email') },
   };
 }
 
@@ -82,7 +82,7 @@ function buildSessionFromPayload(payload: Record<string, unknown>): Session {
     token_type: String(payload.token_type || 'bearer'),
     expires_in: expiresIn,
     expires_at: nowSec + expiresIn,
-    user: normalizeUser((payload.user || {}) as Record<string, unknown>),
+    user: normalizeUser((payload.user || {}) as Record<string, unknown>, typeof payload.provider === 'string' ? payload.provider : undefined),
   };
 }
 
@@ -685,15 +685,49 @@ export class DockerApiClient {
       return { error: null };
     },
 
-    signInWithOAuth: async (_params: unknown): Promise<{ data: { url: string | null }; error: ApiError }> => {
-      return {
-        data: { url: null },
-        error: { message: 'Google OAuth is disabled in self-hosted mode. Sign in with Email & Password.' },
-      };
+    signInWithOAuth: async (params?: {
+      provider?: string;
+      options?: { redirectTo?: string; skipBrowserRedirect?: boolean };
+    }): Promise<{ data: { url: string | null }; error: ApiError | null }> => {
+      if (params?.provider && params.provider !== 'google') {
+        return {
+          data: { url: null },
+          error: { message: `OAuth provider '${params.provider}' is not supported.` },
+        };
+      }
+      const redirectTo = params?.options?.redirectTo || window.location.origin;
+      const url = `${API_BASE_URL}/auth/google/start?redirect_to=${encodeURIComponent(redirectTo)}`;
+      if (!params?.options?.skipBrowserRedirect && typeof window !== 'undefined') {
+        window.location.assign(url);
+      }
+      return { data: { url }, error: null };
     },
 
-    exchangeCodeForSession: async (_code: string): Promise<{ data: { session: Session | null }; error: ApiError | null }> => {
-      return { data: { session: this._session }, error: null };
+    exchangeCodeForSession: async (
+      code: string
+    ): Promise<{ data: { session: Session | null }; error: ApiError | null }> => {
+      try {
+        const res = await fetch(`${API_BASE_URL}/auth/google/exchange`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code }),
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return {
+            data: { session: null },
+            error: { message: extractErrorMessage(json, 'Google sign-in failed'), status: res.status },
+          };
+        }
+        const session = buildSessionFromPayload(json as Record<string, unknown>);
+        this._persistSession(session, 'SIGNED_IN');
+        return { data: { session }, error: null };
+      } catch (err) {
+        return {
+          data: { session: null },
+          error: { message: err instanceof Error ? err.message : 'Network error during Google sign-in' },
+        };
+      }
     },
 
     setSession: async (tokens: {

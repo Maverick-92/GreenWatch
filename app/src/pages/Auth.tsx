@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabaseClient';
 import { Capacitor } from '@capacitor/core';
 import { Browser } from '@capacitor/browser';
 import { t, useLang } from '../lib/i18n';
-const GOOGLE_OAUTH_ENABLED = import.meta.env.VITE_ENABLE_GOOGLE_OAUTH === 'true';
+const GOOGLE_OAUTH_ENABLED = import.meta.env.VITE_ENABLE_GOOGLE_OAUTH !== 'false';
 
 interface PublicOrg {
   id: string;

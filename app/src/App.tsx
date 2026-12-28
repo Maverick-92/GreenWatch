@@ -279,6 +279,14 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    if (!code) return;
+    window.history.replaceState({}, document.title, window.location.pathname);
+    void supabase.auth.exchangeCodeForSession(code);
+  }, []);
+
+  useEffect(() => {
     if (!session?.user) {
       setProfile(null);
       setProfileLoaded(false);

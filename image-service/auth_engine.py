@@ -10,7 +10,11 @@ import jwt
 import psycopg
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
-from fastapi import APIRouter, Depends, HTTPException
+import urllib.error
+import urllib.parse
+import urllib.request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from auth_deps import JWT_ALGORITHM, jwt_secret, rate_limit, require_current_user
@@ -97,7 +101,7 @@ def _delete_refresh(raw_token: str) -> None:
         _MEM_REFRESH.pop(key, None)
 
 
-def _issue_session(user_row: Dict[str, Any]) -> Dict[str, Any]:
+def _issue_session(user_row: Dict[str, Any], provider: str = "email") -> Dict[str, Any]:
     now = int(time.time())
     access_claims = {
         "typ": "access",
@@ -116,6 +120,7 @@ def _issue_session(user_row: Dict[str, Any]) -> Dict[str, Any]:
         "refresh_token": refresh_token,
         "token_type": "bearer",
         "expires_in": ACCESS_TTL_SEC,
+        "provider": provider,
         "user": user_row,
     }
 
@@ -300,3 +305,212 @@ def redeem_passkey(body: RedeemPasskeyRequest, user: Dict[str, Any] = Depends(re
         code = 403 if exc.sqlstate == "42501" else 400
         raise HTTPException(status_code=code, detail=msg)
     return row["result"]
+
+# ---------------------------------------------------------------------------
+# Self-hosted Google OAuth 2.0 (Authorization Code + One-Time Exchange)
+# ---------------------------------------------------------------------------
+_MEM_OAUTH: Dict[str, Dict[str, Any]] = {}
+
+
+def _store_oauth_ephemeral(prefix: str, token: str, data: Dict[str, Any], ttl_sec: int) -> None:
+    key = f"gw:oauth:{prefix}:{token}"
+    payload = json.dumps(data)
+    rc = _get_redis()
+    if rc is not None:
+        try:
+            rc.set(key, payload, ex=ttl_sec)
+            return
+        except Exception:
+            pass
+    with _MEM_LOCK:
+        _MEM_OAUTH[key] = {"data": data, "exp": time.time() + ttl_sec}
+
+
+def _consume_oauth_ephemeral(prefix: str, token: str) -> Optional[Dict[str, Any]]:
+    key = f"gw:oauth:{prefix}:{token}"
+    rc = _get_redis()
+    if rc is not None:
+        try:
+            pipe = rc.pipeline()
+            pipe.get(key)
+            pipe.delete(key)
+            raw_val, _ = pipe.execute()
+            if not raw_val:
+                return None
+            return json.loads(raw_val)
+        except Exception:
+            pass
+    with _MEM_LOCK:
+        entry = _MEM_OAUTH.pop(key, None)
+        if not entry or entry["exp"] < time.time():
+            return None
+        return entry["data"]
+
+
+def _google_oauth_config(request: Request) -> tuple[str, str, str]:
+    client_id = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+    client_secret = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
+    redirect_uri = os.getenv("GOOGLE_REDIRECT_URI", "").strip()
+    if not redirect_uri:
+        proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "https"
+        host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+        redirect_uri = f"{proto}://{host}/auth/google/callback"
+    return client_id, client_secret, redirect_uri
+
+
+def _resolve_allowed_redirect(redirect_to: Optional[str]) -> str:
+    default_target = "com.rnsit.greenwatch://login-callback"
+    if not redirect_to:
+        return default_target
+    target = redirect_to.strip()
+    if target == default_target or target.startswith(f"{default_target}?"):
+        return default_target
+    parsed = urllib.parse.urlparse(target)
+    origin = f"{parsed.scheme}://{parsed.netloc}".rstrip("/")
+    allowed = {"http://localhost:5173", "https://localhost", "capacitor://localhost"}
+    for raw_orig in os.getenv("CORS_ALLOWED_ORIGINS", "").split(","):
+        if raw_orig.strip():
+            allowed.add(raw_orig.strip().rstrip("/"))
+    if origin in allowed:
+        return target
+    return default_target
+
+
+def _append_query_param(url: str, key: str, value: str) -> str:
+    sep = "&" if "?" in url else "?"
+    return f"{url}{sep}{urllib.parse.urlencode({key: value})}"
+
+
+def _google_http_json(
+    url: str,
+    data: Optional[Dict[str, str]] = None,
+    headers: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    req_headers = dict(headers or {})
+    encoded = None
+    if data is not None:
+        encoded = urllib.parse.urlencode(data).encode("utf-8")
+        req_headers.setdefault("Content-Type", "application/x-www-form-urlencoded")
+    req = urllib.request.Request(url, data=encoded, headers=req_headers, method="POST" if data is not None else "GET")
+    with urllib.request.urlopen(req, timeout=12) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+class GoogleExchangeRequest(BaseModel):
+    code: str = Field(..., min_length=16, max_length=256)
+
+
+@router.get("/google/start")
+def google_oauth_start(request: Request, redirect_to: Optional[str] = Query(default=None)):
+    client_id, client_secret, redirect_uri = _google_oauth_config(request)
+    if not client_id or not client_secret:
+        raise HTTPException(status_code=503, detail="Google OAuth is not configured on this server")
+
+    safe_redirect = _resolve_allowed_redirect(redirect_to)
+    state = secrets.token_urlsafe(32)
+    _store_oauth_ephemeral("state", state, {"redirect_to": safe_redirect}, ttl_sec=600)
+
+    params = urllib.parse.urlencode(
+        {
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "response_type": "code",
+            "scope": "openid email profile",
+            "state": state,
+            "prompt": "select_account",
+        }
+    )
+    return RedirectResponse(url=f"https://accounts.google.com/o/oauth2/v2/auth?{params}", status_code=302)
+
+
+@router.get("/google/callback")
+def google_oauth_callback(
+    request: Request,
+    code: Optional[str] = Query(default=None),
+    state: Optional[str] = Query(default=None),
+    error: Optional[str] = Query(default=None),
+):
+    if not state:
+        raise HTTPException(status_code=400, detail="Missing OAuth state")
+    state_data = _consume_oauth_ephemeral("state", state)
+    if not state_data:
+        raise HTTPException(status_code=400, detail="OAuth session expired. Please try signing in again.")
+
+    target = str(state_data.get("redirect_to") or "com.rnsit.greenwatch://login-callback")
+    if error or not code:
+        return RedirectResponse(url=_append_query_param(target, "oauth_error", error or "cancelled"), status_code=302)
+
+    client_id, client_secret, redirect_uri = _google_oauth_config(request)
+    if not client_id or not client_secret:
+        return RedirectResponse(url=_append_query_param(target, "oauth_error", "not_configured"), status_code=302)
+
+    try:
+        token_resp = _google_http_json(
+            "https://oauth2.googleapis.com/token",
+            data={
+                "code": code,
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "redirect_uri": redirect_uri,
+                "grant_type": "authorization_code",
+            },
+        )
+        g_access = token_resp.get("access_token")
+        if not g_access:
+            raise ValueError("Missing Google access_token")
+
+        userinfo = _google_http_json(
+            "https://openidconnect.googleapis.com/v1/userinfo",
+            headers={"Authorization": f"Bearer {g_access}"},
+        )
+    except Exception:
+        return RedirectResponse(url=_append_query_param(target, "oauth_error", "google_token_exchange_failed"), status_code=302)
+
+    email = str(userinfo.get("email") or "").strip().lower()
+    if not email or not userinfo.get("email_verified", True):
+        return RedirectResponse(url=_append_query_param(target, "oauth_error", "unverified_email"), status_code=302)
+
+    display_name = str(userinfo.get("name") or email.split("@")[0]).strip()[:120] or email.split("@")[0]
+
+    try:
+        with db_service() as conn:
+            conn.execute("SELECT set_config('app.bypass_user_lock', 'true', true)")
+            row = conn.execute(
+                """
+                SELECT id::text AS id, name, email, role, org_or_usn, phone,
+                       organization_id::text AS organization_id, branch, semester, created_at
+                FROM public.users
+                WHERE lower(email) = %s
+                LIMIT 1
+                """,
+                (email,),
+            ).fetchone()
+            if not row:
+                row = conn.execute(
+                    """
+                    INSERT INTO public.users (name, email, role, org_or_usn, phone, organization_id, branch, semester)
+                    VALUES (%s, %s, 'volunteer', NULL, NULL, NULL, NULL, NULL)
+                    RETURNING id::text AS id, name, email, role, org_or_usn, phone,
+                              organization_id::text AS organization_id, branch, semester, created_at
+                    """,
+                    (display_name, email),
+                ).fetchone()
+    except Exception:
+        return RedirectResponse(url=_append_query_param(target, "oauth_error", "user_provision_failed"), status_code=302)
+
+    otc = secrets.token_urlsafe(32)
+    _store_oauth_ephemeral("code", otc, {"user_id": str(row["id"]), "provider": "google"}, ttl_sec=180)
+    return RedirectResponse(url=_append_query_param(target, "code", otc), status_code=302)
+
+
+@router.post("/google/exchange", dependencies=[Depends(rate_limit("auth_google_exchange", 20, 600))])
+def google_oauth_exchange(body: GoogleExchangeRequest):
+    data = _consume_oauth_ephemeral("code", body.code.strip())
+    if not data or not data.get("user_id"):
+        raise HTTPException(status_code=401, detail="Invalid or expired Google login code")
+
+    with db_service() as conn:
+        user_row = _fetch_user_profile(conn, str(data["user_id"]))
+    if not user_row:
+        raise HTTPException(status_code=404, detail="Account not found")
+    return _issue_session(user_row, provider="google")
