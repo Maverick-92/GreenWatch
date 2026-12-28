@@ -15,7 +15,7 @@ services:
     networks:
       - gw_net
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${LOCAL_PG_USER:-greenwatch} -d ${LOCAL_PG_DB:-greenwatch}"]
+      test: ["CMD-SHELL", "pg_isready -U ${LOCAL_PG_USER:-greenwatch} -d${LOCAL_PG_DB:-greenwatch}"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -54,6 +54,7 @@ services:
     environment:
       DATABASE_URL: postgresql://greenwatch_app:greenwatch_app_dev@postgis:5432/${LOCAL_PG_DB:-greenwatch}
       REDIS_URL: redis://redis:6379/0
+      JWT_SECRET: ${JWT_SECRET:-dev-only-jwt-secret-change-in-prod-32bytes}
       MEDIA_DIR: /data/media
       PYTHONUNBUFFERED: "1"
       HOME: /tmp

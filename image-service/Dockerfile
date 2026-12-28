@@ -15,7 +15,9 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --upgrade pip && pip install -r requirements.txt
 
-RUN useradd --create-home --shell /usr/sbin/nologin --uid 10001 appuser
+RUN useradd --create-home --shell /usr/sbin/nologin --uid 10001 appuser \
+    && mkdir -p /data/media \
+    && chown -R appuser:appuser /data/media
 COPY --chown=appuser:appuser *.py ./
 
 USER appuser

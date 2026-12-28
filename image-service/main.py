@@ -1,15 +1,27 @@
+from contextlib import asynccontextmanager
 import os
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from auth_engine import router as auth_router
 from cv_engine import router as cv_router
+from db import close_pool, db_status
 from drone_engine import router as drone_router
 from gee_engine import router as gee_router
+from media_engine import router as media_router
 from ops_engine import router as ops_router
 from org_engine import router as org_router
 from state_store import state_backend_status
 
-app = FastAPI(title="GreenWatch Verification, Drone CV & Satellite API")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    yield
+    close_pool()
+
+
+app = FastAPI(title="GreenWatch Verification, Auth, Drone CV & Satellite API", lifespan=lifespan)
 
 ALLOWED_ORIGINS = [
     o.strip() for o in os.getenv(
@@ -20,10 +32,12 @@ ALLOWED_ORIGINS = [
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "X-Ops-Token"],
 )
 
+app.include_router(auth_router)
+app.include_router(media_router)
 app.include_router(cv_router)
 app.include_router(drone_router)
 app.include_router(gee_router)
@@ -35,7 +49,7 @@ app.include_router(org_router)
 def health():
     if os.getenv("GMAIL_RELAY_URL", "").strip() and os.getenv("GMAIL_RELAY_SECRET", "").strip():
         transport = "gmail_relay"
-    elif os.getenv("BREVO_API_KEY", "").strip():
+    elif os.getenv("BREVO_API_KEY", "").strip() and os.getenv("BREVO_SENDER", "").strip():
         transport = "brevo"
     elif os.getenv("RESEND_API_KEY", "").strip():
         transport = "resend"
@@ -46,6 +60,7 @@ def health():
 
     return {
         "status": "ok",
+        "database": db_status(),
         "state_store": state_backend_status(),
         "species_engines": {
             "plantnet": bool(os.getenv("PLANTNET_API_KEY")),
@@ -54,6 +69,7 @@ def health():
         "email_dispatch": transport != "unconfigured",
         "email_transport": transport,
     }
+
 
 # --- Production Security Hardening (OWASP headers + disable public Swagger/OpenAPI) ---
 class _SecurityHeadersMiddleware:
@@ -77,7 +93,7 @@ class _SecurityHeadersMiddleware:
                 message["headers"] = headers
             await send(message)
 
-        await self.asgi_app(scope, receive, send_with_headers)
+        await self.asgi_app(scope, receive, send)
 
 
 app.add_middleware(_SecurityHeadersMiddleware)
