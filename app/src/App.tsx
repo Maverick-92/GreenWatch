@@ -3,7 +3,7 @@ import type { RestorationSeed } from './pages/CreateDrive';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GoogleOtpGate } from './components/GoogleOtpGate';
 import { startDriveNotificationWatcher } from './lib/appNotifications';
-import type { Session } from '@supabase/supabase-js';
+import type { Session } from './lib/supabaseClient';
 import { supabase } from './lib/supabaseClient';
 import { getPendingTotalCount, syncAllPending } from './lib/offlineSync';
 import Auth from './pages/Auth';

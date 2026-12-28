@@ -1,5 +1,5 @@
-﻿import { useEffect, useState } from 'react';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import { useEffect, useState } from 'react';
+import type { SupabaseClient } from '../lib/supabaseClient';
 import { getSavedLang, type LangCode, subscribeLang, t } from '../lib/i18n';
 
 interface VolunteerRow {
@@ -37,7 +37,7 @@ export function PublicLeaderboardCard({ supabase }: { supabase: SupabaseClient }
     let active = true;
     async function load() {
       const [vRes, dRes, sRes] = await Promise.all([
-        supabase.from('volunteer_leaderboard').select('user_id, name, org_or_usn, verified_saplings, survival_rate_pct').limit(8),
+        supabase.from('volunteer_leaderboard').select('user_id, name, verified_saplings, survival_rate_pct').limit(8),
         supabase.from('drive_leaderboard').select('drive_id, area_name, verified_saplings, total_planted, survival_rate_pct').limit(8),
         supabase.from('species_survival_stats').select('species, total_planted, alive_count, survival_rate_pct').limit(8),
       ]);

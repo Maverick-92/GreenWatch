@@ -1,6 +1,6 @@
 import type { RestorationSeed } from './CreateDrive';
 import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '../lib/supabaseClient';
 import { API_BASE_URL } from '../lib/supabaseClient';
 import { downloadCsv } from '../lib/csvExport';
 import { materializeFileInRam } from '../lib/fileMemory';

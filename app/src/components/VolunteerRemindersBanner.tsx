@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '../lib/supabaseClient';
 import { downloadImpactCertificate } from '../lib/certificate';
 import { getSavedLang, type LangCode, subscribeLang, t } from '../lib/i18n';
 
@@ -48,7 +48,7 @@ export function VolunteerRemindersBanner({ supabase, userId, fallbackName }: Pro
           .limit(10),
         supabase
           .from('volunteer_leaderboard')
-          .select('name, org_or_usn, total_planted, verified_saplings, survival_rate_pct, first_planted_on, last_planted_on')
+          .select('name, total_planted, verified_saplings, survival_rate_pct, first_planted_on, last_planted_on')
           .eq('user_id', userId)
           .maybeSingle(),
         supabase
