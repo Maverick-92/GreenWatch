@@ -199,6 +199,7 @@ class DispatchDriveReq(BaseModel):
     drive_date: str
     site_address: Optional[str] = None
     target_semesters: Optional[List[int]] = None
+    mode: str = "drive_launch"
     recipients: List[RecipientItem]
 
 
@@ -216,6 +217,23 @@ def dispatch_drive_notifications(
     )
     site_text = body.site_address or "Check location pin inside GreenWatch"
     smtp_ready = _email_configured()
+    app_url = os.getenv("PUBLIC_APP_URL", "https://greenwatch.desmana-hue.ts.net").strip().rstrip("/")
+    join_url = f"{app_url}/?join_drive={body.drive_id}" if body.drive_id else app_url
+
+    join_code = None
+    try:
+        from db import db_service
+        with db_service() as conn:
+            org_row = conn.execute(
+                "SELECT join_code FROM public.organizations WHERE id = %s LIMIT 1",
+                (body.organization_id,),
+            ).fetchone()
+            if org_row and org_row.get("join_code"):
+                join_code = str(org_row["join_code"]).strip()
+    except Exception:
+        join_code = None
+
+    code_line = f"  Organization Join Code: {join_code}\n" if join_code else ""
 
     sent_count = failed_count = queued_count = 0
     statuses: List[Dict[str, Any]] = []
@@ -225,37 +243,46 @@ def dispatch_drive_notifications(
         if not clean_email or "@" not in clean_email:
             continue
 
-        if rec.recipient_type != "unregistered_student":
-            statuses.append({
-                "email": clean_email,
-                "recipient_type": rec.recipient_type,
-                "delivery_status": "app_notification",
-                "detail": "handled_by_android_app_notification",
-            })
-            continue
-
-        if rec.recipient_type == "unregistered_student":
-            subject = f"[{body.org_name}] Action Required: Register on GreenWatch for {body.drive_title}"
+        if body.mode == "roster_invite":
+            if rec.recipient_type != "unregistered_student":
+                continue
+            subject = f"[{body.org_name}] Create Your GreenWatch Volunteer Account"
+            body_text = (
+                f"Hello {rec.name or 'Volunteer'},\n\n"
+                f"{body.org_name} has added you to their GreenWatch volunteer roster"
+                f"{f' (USN: {rec.usn})' if rec.usn else ''}.\n\n"
+                f"Create your volunteer account before upcoming plantation drives:\n"
+                f"{code_line}"
+                f"  Open GreenWatch & Download App: {app_url}\n\n"
+                f"Sign up using this email ({clean_email}) and enter the Join Code above so your "
+                f"planted saplings and attendance are tracked automatically.\n\n- GreenWatch"
+            )
+        elif rec.recipient_type == "unregistered_student":
+            subject = f"[{body.org_name}] Create Your GreenWatch Account to Join: {body.drive_title}"
             body_text = (
                 f"Hello {rec.name or 'Student'},\n\n"
                 f"{body.org_name} has scheduled a plantation drive for {sem_label}:\n"
                 f"  Drive: {body.drive_title}\n"
                 f"  Date: {body.drive_date}\n"
                 f"  Location: {site_text}\n\n"
-                f"Our records show you have not registered on GreenWatch yet"
+                f"Our records show you have not created a GreenWatch account yet"
                 f"{f' (USN: {rec.usn})' if rec.usn else ''}.\n"
-                f"Please register on GreenWatch under '{body.org_name}' so your planted saplings "
-                f"and AICTE/NSS points are verified automatically.\n\n- GreenWatch"
+                f"Create your account and join this drive here:\n"
+                f"{code_line}"
+                f"  Create Account / Join Drive: {join_url}\n\n"
+                f"Register under '{body.org_name}' so your planted saplings and verification "
+                f"records are logged automatically.\n\n- GreenWatch"
             )
         else:
-            subject = f"[{body.org_name}] New Plantation Drive: {body.drive_title}"
+            subject = f"[{body.org_name}] Join Plantation Drive: {body.drive_title}"
             body_text = (
                 f"Hello {rec.name or 'Volunteer'},\n\n"
                 f"A new plantation drive is now live for {body.org_name} ({sem_label}):\n"
                 f"  Drive: {body.drive_title}\n"
                 f"  Date: {body.drive_date}\n"
                 f"  Location: {site_text}\n\n"
-                f"Open GreenWatch -> Log Sapling to participate.\n\n- GreenWatch"
+                f"Click below to open GreenWatch and join this drive (Log Sapling):\n"
+                f"  Join Drive: {join_url}\n\n- GreenWatch"
             )
 
         if smtp_ready:

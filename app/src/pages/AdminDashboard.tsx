@@ -302,14 +302,19 @@ export function AdminDashboard({
       const iUsn = colIdx(['usn', 'rollno', 'studentusn', 'id']);
       const iBranch = colIdx(['branch', 'department', 'dept']);
       const iSem = colIdx(['semester', 'sem']);
-      const iEmail = colIdx(['email', 'mail', 'studentemail']);
+      const iEmail = colIdx(['gmail', 'email', 'mail', 'studentemail', 'gmailid', 'emailid']);
       const iPhone = colIdx(['phone', 'mobile', 'phonenumber']);
 
-      if (iName < 0 || iUsn < 0 || iBranch < 0 || iSem < 0 || iEmail < 0) {
-        throw new Error('CSV must have columns: name, usn, branch, semester, email');
+      if (iEmail < 0) {
+        throw new Error('CSV must include a compulsory "gmail" or "email" column so volunteers can be mailed.');
+      }
+      if (iName < 0 || iUsn < 0 || iBranch < 0 || iSem < 0) {
+        throw new Error('CSV must have columns: name, usn, branch, semester, gmail (or email)');
       }
 
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
       const rowsToUpsert: Array<Record<string, unknown>> = [];
+      const rowErrors: string[] = [];
       for (let i = 1; i < lines.length; i++) {
         const cols = parseCsvLine(lines[i]);
         const name = (cols[iName] || '').trim();
@@ -319,7 +324,12 @@ export function AdminDashboard({
         const email = (cols[iEmail] || '').trim().toLowerCase();
         const phone = iPhone >= 0 ? (cols[iPhone] || '').trim() || null : null;
 
-        if (!name || !usn || !email.includes('@') || !Number.isFinite(semNum) || semNum < 1 || semNum > 8) {
+        if (!email || !emailRegex.test(email)) {
+          rowErrors.push(`Row ${i + 1}: missing or invalid Gmail/Email`);
+          continue;
+        }
+        if (!name || !usn || !Number.isFinite(semNum) || semNum < 1 || semNum > 8) {
+          rowErrors.push(`Row ${i + 1}: invalid name, USN, or semester (1-8)`);
           continue;
         }
         rowsToUpsert.push({
@@ -334,8 +344,14 @@ export function AdminDashboard({
         });
       }
 
+      if (rowErrors.length > 0) {
+        const preview = rowErrors.slice(0, 3).join('; ');
+        const extra = rowErrors.length > 3 ? ` (+${rowErrors.length - 3} more)` : '';
+        throw new Error(`Fix CSV before uploading: ${preview}${extra}`);
+      }
+
       if (rowsToUpsert.length === 0) {
-        throw new Error('No valid student rows found. Check semester (1-8) and email columns.');
+        throw new Error('No valid student rows found. Check semester (1-8) and gmail/email columns.');
       }
 
       const { error } = await supabase
@@ -343,7 +359,57 @@ export function AdminDashboard({
         .upsert(rowsToUpsert, { onConflict: 'organization_id,email' });
       if (error) throw error;
 
-      setNotice(`Uploaded ${rowsToUpsert.length} student record(s) into ${orgName || 'your organization'} roster.`);
+      // Auto-mail newly uploaded unregistered volunteers to create their GreenWatch account
+      const unregisteredNew = rowsToUpsert.filter((r) => {
+        const em = String(r.email || '').toLowerCase();
+        const u = String(r.usn || '').toUpperCase();
+        return !registeredEmailSet.has(em) && !registeredUsnSet.has(u);
+      });
+
+      let inviteSent = 0;
+      if (unregisteredNew.length > 0) {
+        try {
+          const base = API_BASE_URL.replace(/\/+$/, '');
+          const token = (await supabase.auth.getSession()).data.session?.access_token;
+          const resp = await fetch(`${base}/org/dispatch-drive-notifications`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({
+              drive_id: 0,
+              organization_id: organizationId,
+              org_name: orgName || 'Your Organization',
+              drive_title: `${orgName || 'Organization'} Volunteer Onboarding`,
+              drive_date: new Date().toISOString().slice(0, 10),
+              site_address: 'GreenWatch App',
+              mode: 'roster_invite',
+              recipients: unregisteredNew.map((r) => ({
+                email: String(r.email),
+                name: String(r.name),
+                usn: String(r.usn),
+                semester: Number(r.semester),
+                branch: String(r.branch),
+                recipient_type: 'unregistered_student',
+              })),
+            }),
+          });
+          if (resp.ok) {
+            const json = (await resp.json()) as { emails_sent?: number };
+            inviteSent = json.emails_sent || 0;
+          }
+        } catch {
+          // Non-blocking invite dispatch
+        }
+      }
+
+      setNotice(
+        `Uploaded ${rowsToUpsert.length} record(s) into ${orgName || 'your organization'} roster.` +
+          (unregisteredNew.length > 0
+            ? ` Sent ${inviteSent}/${unregisteredNew.length} account-creation invite email(s) to unregistered members.`
+            : ' All uploaded members already have accounts.')
+      );
       await load();
     } catch (err) {
       setNotice(`Roster upload failed: ${(err as Error).message}`);
@@ -351,6 +417,17 @@ export function AdminDashboard({
       setUploadingCsv(false);
       if (csvRef.current) csvRef.current.value = '';
     }
+  }
+
+  function handleOpenCreateDriveGuarded(seed?: RestorationSeed) {
+    if (roster.length === 0) {
+      const msg = 'Upload your volunteer/student CSV roster (with compulsory Gmail/Email) before creating a plantation drive.';
+      setNotice(msg);
+      toast.error('CSV Roster Required', { description: msg });
+      document.getElementById('gw-roster-card')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    onOpenCreateDrive(seed);
   }
 
   function handleDownloadSampleCsv() {
@@ -496,7 +573,7 @@ export function AdminDashboard({
               Isolated organization workspace ({(orgType || 'ngo').toUpperCase()}) {'\u00b7'} {volunteers.length} registered volunteer(s)
             </p>
           </div>
-          <button type="button" className="gw-btn primary sm" onClick={() => onOpenCreateDrive()}>
+          <button type="button" className="gw-btn primary sm" title={roster.length === 0 ? "Upload volunteer CSV roster first" : undefined} onClick={() => handleOpenCreateDriveGuarded()}>
             {t(lang, 'admin.create_drive_btn')}
           </button>
         </div>
@@ -719,7 +796,7 @@ export function AdminDashboard({
                               className="gw-btn primary sm"
                               disabled={busyRep}
                               onClick={() =>
-                                onOpenCreateDrive({
+                                handleOpenCreateDriveGuarded({
                                   reportId: rep.id,
                                   lat: rep.lat,
                                   lng: rep.lng,
@@ -744,12 +821,12 @@ export function AdminDashboard({
       </div>
 
       {/* Student / Member Database CSV Upload & Unregistered Cohort Email Nudges */}
-      <div className="gw-card" style={{ margin: 0 }}>
+      <div id="gw-roster-card" className="gw-card" style={{ margin: 0 }}>
         <div className="gw-card-head" style={{ marginBottom: 10 }}>
           <div>
             <h3 className="gw-card-title">Student / Member Roster & Cohort Outreach</h3>
             <p className="gw-card-sub" style={{ marginTop: 2 }}>
-              Upload CSV (name, usn, branch, semester, email) to track who hasn't registered and email only targeted semesters.
+              Required before creating a drive: upload CSV (name, usn, branch, semester, gmail/email ? compulsory) to auto-invite unregistered volunteers and notify registered ones on drive launch.
             </p>
           </div>
           <span className="gw-badge neutral">{roster.length} in roster</span>

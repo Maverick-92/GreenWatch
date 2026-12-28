@@ -396,6 +396,19 @@ export default function App() {
     });
   }, []);
   const [showWebLanding, setShowWebLanding] = useState(isWeb);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const joinDriveId = params.get('join_drive');
+    if (!joinDriveId) return;
+    window.history.replaceState({}, document.title, window.location.pathname);
+    toast.info(`Plantation Drive #${joinDriveId}`, {
+      description: isWeb
+        ? 'Sign in or open the GreenWatch Android app to join this plantation drive.'
+        : 'Open Log Sapling to participate in this plantation drive.',
+    });
+    if (isWeb) setShowWebLanding(false);
+  }, [isWeb]);
   const [profileDeferred, setProfileDeferred] = useState(false);
 
   useEffect(() => {
@@ -650,7 +663,7 @@ export default function App() {
                   type="button"
                   className={`gw-nav-btn ${tab === key ? 'active' : ''}`}
                   onClick={() => setTab(key)}
-                  title={lockedOnWeb ? 'Locked on Web ? Use Android App' : undefined}
+                  title={lockedOnWeb ? 'Locked on Web — Use Android App' : undefined}
                 >
                   <NavIcon tab={key} />
                   <span>{t(lang, `tab.${key}`, TAB_META[key].label)}</span>
@@ -950,7 +963,7 @@ export default function App() {
                 </div>
                 <div style={{ display: 'grid', gap: 6 }}>
                   <h3 className="gw-card-title" style={{ margin: 0, fontSize: 19 }}>
-                    Locked ? Please Use the GreenWatch App
+                    Locked — Please Use the GreenWatch App
                   </h3>
                   <p className="gw-card-sub" style={{ margin: 0, lineHeight: 1.55, maxWidth: 420 }}>
                     <strong>{TAB_META[tab].title}</strong> is locked on Web because field logging requires live

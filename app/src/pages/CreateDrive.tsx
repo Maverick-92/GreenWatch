@@ -64,6 +64,25 @@ export default function CreateDrive({
   const [notifyUnregistered, setNotifyUnregistered] = useState(true);
 
   const [busy, setBusy] = useState(false);
+  const [rosterCount, setRosterCount] = useState<number | null>(organizationId ? null : 0);
+
+  useEffect(() => {
+    if (!organizationId) {
+      setRosterCount(0);
+      return;
+    }
+    let alive = true;
+    supabase
+      .from('org_student_roster')
+      .select('id', { count: 'exact', head: true })
+      .eq('organization_id', organizationId)
+      .then(({ count }) => {
+        if (alive) setRosterCount(typeof count === 'number' ? count : 0);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [supabase, organizationId]);
   const [gpsLoading, setGpsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -207,6 +226,10 @@ export default function CreateDrive({
     const trimmed = title.trim();
     if (!trimmed) {
       setError('Enter a plantation drive title.');
+      return;
+    }
+    if (organizationId && rosterCount === 0) {
+      setError('Upload your volunteer/student CSV roster (with Gmail/Email column) in Admin Dashboard before creating a plantation drive.');
       return;
     }
 
@@ -378,8 +401,9 @@ export default function CreateDrive({
             `Drive "${trimmed}" created for ${orgName || 'your org'}${semText}. ` +
             `Notified ${matchedVols.length} registered volunteer(s)` +
             (unregisteredTargets.length > 0
-              ? ` and targeted ${unregisteredTargets.length} unregistered student(s) (${emailsSent} email(s) sent live).`
-              : '.');
+              ? ` and ${unregisteredTargets.length} unregistered member(s)`
+              : '') +
+            ` (${emailsSent} email(s) sent live).`;
         } catch {
           // Non-blocking notification failure; drive itself is already created
         }
@@ -417,6 +441,13 @@ export default function CreateDrive({
           <p className="gw-card-sub" style={{ marginBottom: 16 }}>
             Only volunteers in <strong>{orgName || 'your organization'}</strong> will see this drive and receive alerts.
           </p>
+
+          {organizationId && rosterCount === 0 && (
+            <div className="gw-alert danger" style={{ marginBottom: 14 }}>
+              <strong>CSV Roster Required:</strong> No volunteers/students uploaded yet. Go back to Admin Dashboard and
+              upload a CSV file (with compulsory Gmail/Email column) before creating a plantation drive.
+            </div>
+          )}
 
           {error && <div className="gw-alert danger" style={{ marginBottom: 14 }}>{error}</div>}
 
