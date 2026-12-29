@@ -207,9 +207,12 @@ class DispatchDriveReq(BaseModel):
 def dispatch_drive_notifications(
     body: DispatchDriveReq,
     admin: Dict[str, Any] = Depends(require_ngo_admin),
+    _rl: None = Depends(rate_limit("dispatch_drive_notifs", 5, 600)),
 ):
     if not admin.get("organization_id") or body.organization_id != admin["organization_id"]:
         raise HTTPException(status_code=403, detail="Cannot dispatch notifications for another organization")
+    if len(body.recipients) > 200:
+        raise HTTPException(status_code=400, detail="Maximum 200 recipients per dispatch batch")
     sem_label = (
         f"Semesters {', '.join(str(s) for s in sorted(body.target_semesters))}"
         if body.target_semesters
@@ -480,7 +483,7 @@ def request_admin_key(
     if not _email_configured():
         raise HTTPException(status_code=503, detail="Email delivery is not configured on the server.")
 
-    delivery_mode = os.getenv("ADMIN_KEY_DELIVERY", "applicant").strip().lower()
+    delivery_mode = os.getenv("ADMIN_KEY_DELIVERY", "maintainer").strip().lower()
     applicant_email = str(user.get("email") or "").strip().lower()
     if delivery_mode == "maintainer":
         target_email = (os.getenv("ADMIN_KEY_APPROVER_EMAIL") or os.getenv("SMTP_USER") or "").strip().lower()

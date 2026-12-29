@@ -91,6 +91,8 @@ class _SecurityHeadersMiddleware:
                     (b"x-frame-options", b"DENY"),
                     (b"referrer-policy", b"no-referrer"),
                     (b"strict-transport-security", b"max-age=31536000; includeSubDomains"),
+                    (b"content-security-policy", b"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://server.arcgisonline.com https://earthengine.googleapis.com https://*.googleusercontent.com; connect-src 'self' https://api.github.com https://server.arcgisonline.com https://earthengine.googleapis.com; worker-src 'self' blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'self'"),
+                    (b"permissions-policy", b"camera=(self), geolocation=(self), microphone=()"),
                 ])
                 message["headers"] = headers
             await send(message)
@@ -115,7 +117,7 @@ if _WEB_DIST_ENV:
     from fastapi.responses import FileResponse as _WebFileResponse
 
     _WEB_ROOT = _WebPath(_WEB_DIST_ENV).resolve()
-    _RESERVED_PREFIXES = ("auth", "data", "media", "cv", "drone", "gee", "ops", "org", "health")
+    _RESERVED_PREFIXES = ("auth", "data", "media", "cv", "drone", "gee", "ops", "org", "health", "docs", "redoc", "openapi.json")
     _STATIC_EXTS = {
         ".js", ".mjs", ".css", ".map", ".svg", ".png", ".jpg", ".jpeg", ".webp",
         ".ico", ".json", ".webmanifest", ".woff", ".woff2", ".txt", ".xml",
@@ -126,7 +128,7 @@ if _WEB_DIST_ENV:
         def _serve_web_spa(full_path: str):
             clean = full_path.lstrip("/")
             first_seg = clean.split("/", 1)[0] if clean else ""
-            if first_seg in _RESERVED_PREFIXES:
+            if first_seg in _RESERVED_PREFIXES or (first_seg.startswith(".") and first_seg != ".well-known"):
                 raise _WebHTTPException(status_code=404, detail="Not found")
 
             if clean:
